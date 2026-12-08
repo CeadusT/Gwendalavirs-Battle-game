@@ -79,9 +79,10 @@ describe('tours', () => {
     expect(s.players[0].spire).toBe(1);
   });
 
-  it('main limitée à 6 en fin de tour', () => {
+  it('main limitée à 6 en fin de tour (cartes revenues en main par un effet)', () => {
     let s = start();
-    for (let i = 0; i < 4; i++) s = act(s, { type: 'DRAW', player: 0 });
+    // La pioche s'arrête à 6 : ici des cartes reviennent en main autrement (renvoi en main).
+    for (let i = 0; i < 4; i++) s = act(s, { type: 'MOVE', uid: s.players[0].deck[s.players[0].deck.length - 1], to: 'hand' });
     expect(applyAction(s, { type: 'END_TURN' }).error).toMatch(/défausse 1 carte/);
     s = act(s, { type: 'END_TURN', discard: [s.players[0].hand[0]] });
     expect(s.players[0].hand).toHaveLength(6);
@@ -100,6 +101,16 @@ describe('tours', () => {
     expect(applyAction(s, { type: 'END_TURN' }).error).toMatch(/Ultime/);
     s = act(s, { type: 'ULTIMATE', uid: s.players[0].mana[0] });
     expect(applyAction(s, { type: 'END_TURN' }).error).toBeUndefined();
+  });
+
+  it('main pleine : on ne pioche pas, les cartes restent dans le deck', () => {
+    let s = start();
+    s = structuredClone(s);
+    while (s.players[1].hand.length < RULES.handLimit) s = act(s, { type: 'MOVE', uid: s.players[1].deck[s.players[1].deck.length - 1], to: 'hand' });
+    const deck = s.players[1].deck.length;
+    s = endTurn(s); // tour de Bob : il devrait piocher 2
+    expect(s.players[1].hand).toHaveLength(RULES.handLimit);
+    expect(s.players[1].deck).toHaveLength(deck);
   });
 
   it('pas de soin au-delà des PV de départ', () => {

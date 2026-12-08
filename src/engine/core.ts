@@ -180,6 +180,11 @@ export function enterBoard(state: GameState, card: CardInstance, keywords: strin
 export function drawCards(state: GameState, player: PlayerIndex, count: number) {
   const p = state.players[player];
   for (let i = 0; i < count; i++) {
+    // Main pleine (6 cartes) : on ne pioche pas, les cartes restent dans le deck.
+    if (p.hand.length >= RULES.handLimit) {
+      log(state, player, 'info', `Main pleine (${RULES.handLimit} cartes) : ${p.name} ne pioche pas${count - i > 1 ? ` ${count - i} cartes` : ''}.`);
+      return;
+    }
     if (!p.deck.length && RULES.reshuffleDiscardWhenEmpty && p.discard.length) {
       const [shuffled, next] = shuffle(p.discard, state.rng);
       state.rng = next;
