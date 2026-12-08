@@ -1,5 +1,6 @@
 import { memo, type CSSProperties } from 'react';
 import type { CardDef } from '../engine/types';
+import { cardImage, useImagesVersion } from '../data/images';
 import { COLORS, FAMILY_ICONS, PLACEHOLDER_HILLS, RARITY_COLORS, cardFamily, cardKind, cardPalette, cardReaction, nameSizeEm, sanitizeRichText } from './cardStyle';
 
 export interface CardStats {
@@ -31,6 +32,8 @@ const statClass = (value: number, base: number | undefined) =>
 
 /** Une carte au format de la charte graphique (même rendu que cardMarkup() du deckbuilder). */
 export const CardView = memo(function CardView({ def, size, stats, className = '' }: Props) {
+  useImagesVersion();
+  const image = def.image ?? cardImage(def.id);
   const pal = cardPalette(def);
   const isHero = def.type === 'Héros';
   const kind = cardKind(def);
@@ -52,8 +55,8 @@ export const CardView = memo(function CardView({ def, size, stats, className = '
     <div className={`card ${size < 170 ? 'card--small ' : ''}${className}`} style={vars}>
       <div className={variant}>
         <div className="gw-body">
-          <div className="gw-art" style={def.image ? { backgroundImage: `url("${def.image.replace(/["\\\n\r]/g, '')}")` } : undefined}>
-            {!def.image && (
+          <div className="gw-art" style={image ? { backgroundImage: `url("${image.replace(/["\\\n\r]/g, '')}")` } : undefined}>
+            {!image && (
               <svg className="gw-placeholder" viewBox="0 0 300 250" preserveAspectRatio="xMidYMax slice" aria-hidden="true">
                 <circle cx="214" cy="92" r="24" fill={pal.sun} opacity=".85" />
                 <path d={PLACEHOLDER_HILLS[0]} fill={pal.hillFar} />

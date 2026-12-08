@@ -945,3 +945,207 @@ h2 {
   white-space: nowrap;
   pointer-events: none;
 }
+
+/* ==========================================================================
+   Éditeur de deck (cartes du set livré avec le logiciel)
+   ========================================================================== */
+
+.editor {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 360px;
+  background: radial-gradient(ellipse at 40% 30%, #2a1f15, #120d08 75%);
+}
+
+.editor-pool {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 18px 22px 0;
+  overflow: hidden;
+}
+
+.editor-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+}
+
+.editor-tools h2 {
+  margin: 0;
+  font-size: 1.5em;
+}
+
+.editor-search,
+.editor-name {
+  padding: .5em .8em;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #120e09;
+  color: var(--text);
+  font: inherit;
+}
+
+.editor-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.chip {
+  padding: .3em .8em;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: #1d1710;
+  color: var(--muted);
+  font: 600 .85em 'Alegreya Sans SC', sans-serif;
+  letter-spacing: .05em;
+  cursor: pointer;
+}
+
+.chip.is-on {
+  border-color: var(--gold);
+  color: #1b1209;
+  background: var(--gold-light);
+}
+
+.chip--color {
+  border-left: 6px solid var(--c);
+}
+
+.editor-help {
+  margin: 10px 0 6px;
+  color: var(--muted);
+  font-size: .9em;
+}
+
+.editor-grid {
+  flex: 1;
+  overflow-y: auto;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, 158px);
+  gap: 14px;
+  align-content: start;
+  padding: 6px 4px 30px;
+}
+
+.editor-card {
+  position: relative;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+
+.editor-qty {
+  position: absolute;
+  right: 6px;
+  top: 6px;
+  min-width: 34px;
+  padding: 2px 8px;
+  border-radius: 12px;
+  background: var(--gold-light);
+  color: #1b1209;
+  font: 700 15px 'Cinzel', serif;
+  box-shadow: 0 2px 6px rgba(0,0,0,.6);
+}
+
+.editor-deck {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 18px;
+  border-left: 1px solid var(--line);
+  background: #15100b;
+  overflow: hidden;
+}
+
+.editor-block {
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #1b150e;
+}
+
+.editor-block--grow {
+  flex: 1;
+  overflow-y: auto;
+}
+
+.editor-block h3 {
+  margin: 0 0 6px;
+  font: 700 .9em 'Alegreya Sans SC', sans-serif;
+  letter-spacing: .1em;
+  color: var(--gold-light);
+}
+
+.editor-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+}
+
+.editor-row:hover {
+  background: #2a2117;
+}
+
+.editor-row span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.editor-row button {
+  width: 26px;
+  height: 26px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #241c13;
+  cursor: pointer;
+}
+
+.editor-cost {
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: #120e09;
+  border: 1px solid var(--gold);
+  font: 700 13px 'Cinzel', serif;
+  font-style: normal;
+}
+
+.editor-empty {
+  margin: 2px 0;
+  color: var(--muted);
+  font-size: .9em;
+}
+
+.editor-actions {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.editor-zoom {
+  position: fixed;
+  right: 380px;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 20;
+  pointer-events: none;
+  filter: drop-shadow(0 20px 40px rgba(0,0,0,.8));
+}

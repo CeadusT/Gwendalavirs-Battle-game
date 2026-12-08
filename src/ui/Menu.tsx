@@ -4,6 +4,7 @@ import { deckSize, parseDeckFile } from '../engine/cards';
 import { DEMO_DECKS } from '../data/demoDecks';
 import { loadImportedDecks, saveImportedDecks } from '../data/deckStore';
 import { CardView } from './CardView';
+import { importLibraryImages, imageCount, useImagesVersion } from '../data/images';
 
 export interface MatchSetup {
   players: [{ name: string; deck: DeckList }, { name: string; deck: DeckList }];
@@ -14,9 +15,13 @@ export interface MatchSetup {
 interface Props {
   initial: MatchSetup | null;
   onStart: (setup: MatchSetup) => void;
+  /** Ouvre l'éditeur de deck (deck = null : nouveau deck). */
+  onEditDeck: (deck: DeckList | null) => void;
 }
 
-export function Menu({ initial, onStart }: Props) {
+export function Menu({ initial, onStart, onEditDeck }: Props) {
+  useImagesVersion();
+  const imagesInput = useRef<HTMLInputElement>(null);
   const [imported, setImported] = useState<DeckList[]>(loadImportedDecks);
   const decks = [...DEMO_DECKS, ...imported];
   const indexOf = (deck?: DeckList) => Math.max(0, deck ? decks.findIndex(d => d.name === deck.name) : 0);
@@ -42,6 +47,17 @@ export function Menu({ initial, onStart }: Props) {
     const storageError = added.length ? saveImportedDecks(next) : null;
     setMessage([added.length ? `${added.length} deck${added.length > 1 ? 's' : ''} importé${added.length > 1 ? 's' : ''}.` : '', ...errors, storageError ?? ''].filter(Boolean).join(' '));
     if (fileInput.current) fileInput.current.value = '';
+  };
+
+  const importImages = async (file: File | undefined) => {
+    if (!file) return;
+    try {
+      const n = await importLibraryImages(file);
+      setMessage(`${n} illustration${n > 1 ? 's' : ''} importée${n > 1 ? 's' : ''}.`);
+    } catch (e) {
+      setMessage(e instanceof Error ? e.message : 'Fichier illisible.');
+    }
+    if (imagesInput.current) imagesInput.current.value = '';
   };
 
   const removeDeck = (index: number) => {
@@ -85,6 +101,7 @@ export function Menu({ initial, onStart }: Props) {
                   <strong>{deck.name}</strong>
                   <span>{deckSize(deck)} cartes</span>
                   <span>{deck.hero ? `Héros : ${deck.hero.name}` : 'Aucun Héros'}</span>
+                  {choice[p] >= DEMO_DECKS.length && <button className="link" onClick={() => onEditDeck(deck)}>Modifier ce deck</button>}
                   {choice[p] >= DEMO_DECKS.length && <button className="link" onClick={() => removeDeck(choice[p])}>Retirer ce deck</button>}
                 </div>
               </div>
@@ -99,12 +116,16 @@ export function Menu({ initial, onStart }: Props) {
           Cacher la main entre les tours (écran « passe l’ordinateur »)
         </label>
         <div className="menu-buttons">
+          <button className="btn" onClick={() => onEditDeck(null)}>Créer un deck</button>
           <button className="btn" onClick={() => fileInput.current?.click()}>Importer un deck (.json)</button>
+          <button className="btn" onClick={() => imagesInput.current?.click()} title="Export de bibliothèque du deckbuilder (Card Studio → Exporter JSON)">Importer les illustrations</button>
           <button className="btn btn-primary" onClick={start}>Lancer la partie</button>
         </div>
         <input ref={fileInput} type="file" accept=".json,application/json" multiple hidden onChange={e => importFiles(e.target.files)} />
+        <input ref={imagesInput} type="file" accept=".json,application/json" hidden onChange={e => importImages(e.target.files?.[0])} />
         {message && <p className="menu-message">{message}</p>}
-        <p className="menu-hint">Les decks s’exportent depuis le deckbuilder avec le bouton « Exporter pour le jeu ».</p>
+        <p className="menu-hint">« Créer un deck » utilise les cartes du set « D’un monde à l’autre », livrées avec le logiciel. Les decks du deckbuilder s’importent avec « Exporter pour le jeu ».</p>
+        <p className="menu-hint">{imageCount() ? `${imageCount()} illustrations chargées.` : 'Pas encore d’illustrations : importe un export de bibliothèque du deckbuilder (Card Studio → Exporter JSON).'}</p>
       </div>
     </div>
   );

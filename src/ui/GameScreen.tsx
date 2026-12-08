@@ -10,6 +10,7 @@ import { RULES } from '../engine/rules';
 import { CardBack, CardView, type CardStats } from './CardView';
 import { ContextMenu, type MenuItem } from './ContextMenu';
 import { cardPalette } from './cardStyle';
+import { cardImage } from '../data/images';
 
 interface Props {
   initial: GameState;
@@ -290,6 +291,7 @@ export function GameScreen({ initial, hotseat, onRematch, onQuit }: Props) {
     const mine = pos === 1;
     const heroDef = heroDefOf(state, player);
     const pal = heroDef ? cardPalette(heroDef) : null;
+    const heroImage = heroDef ? heroDef.image ?? cardImage(heroDef.id) : undefined;
     const enemyOfActive = player !== state.active;
     const heroTargetable = !!selected && enemyOfActive && myTurn;
     const heroCanAttack = mine && myTurn && !cannotAttackReason(state, HERO_ATTACKER);
@@ -297,7 +299,7 @@ export function GameScreen({ initial, hotseat, onRematch, onQuit }: Props) {
     const heroStyle = {
       '--hero-top': pal ? pal.light : '#6a8fb5',
       '--hero-bottom': pal ? pal.inkDark : '#1b2837',
-      ...(heroDef?.image ? { backgroundImage: `url("${heroDef.image.replace(/["\\\n\r]/g, '')}")` } : {}),
+      ...(heroImage ? { backgroundImage: `url("${heroImage.replace(/["\\\n\r]/g, '')}")` } : {}),
     } as CSSProperties;
     const slots = Array.from({ length: RULES.boardSlots }, (_, i) => p.board[i] ?? null);
 
@@ -325,7 +327,7 @@ export function GameScreen({ initial, hotseat, onRematch, onQuit }: Props) {
             onMouseLeave={() => setHover(null)}
             {...(mine ? dragSource(HERO_ATTACKER, 'hero', heroCanAttack && canAct) : dropTarget(d => isAttackDrag(d) && enemyOfActive, uid => attack({ kind: 'hero', player }, uid)))}
           >
-            {!heroDef?.image && <div className="portrait-noArt" />}
+            {!heroImage && <div className="portrait-noArt" />}
           </div>
           {p.shields > 0 && <div className="hero-shield" title="Boucliers">{p.shields}</div>}
           {heroAttackOf(state, player) > 0 && <div className="hero-atk" title="ATK du Héros">{heroAttackOf(state, player)}</div>}
