@@ -55,6 +55,8 @@ interface Hit { id: number; x: number; y: number; amount: number; heal: boolean 
 /** Image vide : remplace l'aperçu du navigateur pendant un glisser d'attaque (la flèche suffit). */
 const EMPTY_DRAG_IMAGE = typeof Image !== 'undefined' ? Object.assign(new Image(), { src: 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7' }) : null;
 let hitCounter = 0;
+const HOW_LABEL: Record<PlayedEntry['how'], string> = { card: '', ultimate: 'Ultime · ', power: 'Pouvoir · ', ability: 'Capacité · ', sacrifice: 'Sacrifice · ' };
+const SHOW_LABEL: Record<PlayedEntry['how'], string> = { card: 'joue', ultimate: 'joue l’Ultime', power: 'utilise son pouvoir', ability: 'utilise', sacrifice: 'sacrifie' };
 type Hover = { def: CardDef; stats?: CardStats; note?: string } | null;
 
 export function GameScreen({ initial, hotseat: localHotseat, onRematch, onQuit, online }: Props) {
@@ -485,6 +487,7 @@ export function GameScreen({ initial, hotseat: localHotseat, onRematch, onQuit, 
           </div>
           {allocBadge(`h${player}`)}
           {p.shields > 0 && <div className="hero-shield" title="Boucliers">{p.shields}</div>}
+          {p.prevent > 0 && p.preventUntil >= state.turn && <div className="hero-prevent" title="Blessures encore prévenues ce tour (Héros et permanents)">🛡 {p.prevent}</div>}
           {heroAttackOf(state, player) > 0 && <div className="hero-atk" title="ATK du Héros">{heroAttackOf(state, player)}</div>}
           <div className="hero-hp" title="Points de vie">{p.heroHealth}</div>
           <button
@@ -664,7 +667,8 @@ export function GameScreen({ initial, hotseat: localHotseat, onRematch, onQuit, 
                 onMouseEnter={() => state.defs[e.defId] && setHover({ def: state.defs[e.defId] })} onMouseLeave={() => setHover(null)}>
                 <span className="history-who">{state.players[e.player].name}</span>
                 <span className="history-name">{state.defs[e.defId]?.name ?? '?'}</span>
-                <span className="history-meta">{e.how === 'ultimate' ? 'Ultime · ' : e.how === 'power' ? 'Pouvoir · ' : ''}tour {e.turn}</span>
+                <span className="history-meta">{HOW_LABEL[e.how]}tour {e.turn}</span>
+                {e.detail && <span className="history-detail">{e.detail}</span>}
               </div>
             ))}
           </div>
@@ -672,7 +676,7 @@ export function GameScreen({ initial, hotseat: localHotseat, onRematch, onQuit, 
 
         {showcase && !myRespond && state.defs[showcase.defId] && (
           <div key={showcase.n} className="showcase">
-            <div className="showcase-label">{state.players[showcase.player].name} {showcase.how === 'ultimate' ? 'joue l’Ultime' : showcase.how === 'power' ? 'utilise son pouvoir' : 'joue'}</div>
+            <div className="showcase-label">{state.players[showcase.player].name} {SHOW_LABEL[showcase.how]}{showcase.detail ? ` · ${showcase.detail}` : ''}</div>
             <CardView def={state.defs[showcase.defId]} size={260} />
           </div>
         )}

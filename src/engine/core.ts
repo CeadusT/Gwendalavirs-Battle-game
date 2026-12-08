@@ -5,7 +5,7 @@
    Les effets des cartes s'y branchent par les « hooks » (voir effects.ts).
    ========================================================================== */
 
-import type { Attacker, CardDef, CardInstance, EffectRef, GameState, LogKind, PlayerIndex, Target, Zone } from './types';
+import type { Attacker, CardDef, CardInstance, EffectRef, GameState, LogKind, PlayerIndex, Target, Zone, PlayedEntry } from './types';
 import { HERO_ATTACKER } from './types';
 import { RULES, typeCategory, type Category } from './rules';
 import { grantsHeroReach, isLegendDef, isWeapon } from './keywords';
@@ -287,6 +287,13 @@ export function dealDamage(state: GameState, target: Target, amount: number, opt
   }
   if (value > 0 && opts.source) emit(state, { type: 'dealtDamage', player: opts.by ?? owner, uid: opts.source, amount: value, other: target.kind === 'card' ? target.uid : undefined });
   return value;
+}
+
+/** Note une carte jouée ou utilisée (historique et mise en avant à l'écran). */
+export function recordPlayed(state: GameState, player: PlayerIndex, defId: string | null, how: PlayedEntry['how'], detail?: string) {
+  if (!defId) return;
+  const played = state.played ?? [];
+  state.played = [...played.slice(-59), { n: (played[played.length - 1]?.n ?? 0) + 1, player, defId, turn: state.turn, how, detail }];
 }
 
 export function healHero(state: GameState, player: PlayerIndex, amount: number) {

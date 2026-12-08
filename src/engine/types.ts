@@ -134,7 +134,7 @@ export interface PendingRespond {
 }
 
 /** Carte jouée (historique et mise en avant). */
-export interface PlayedEntry { n: number; player: PlayerIndex; defId: string; turn: number; how: 'card' | 'ultimate' | 'power' }
+export interface PlayedEntry { n: number; player: PlayerIndex; defId: string; turn: number; how: 'card' | 'ultimate' | 'power' | 'ability' | 'sacrifice'; detail?: string }
 
 /** Effet à résoudre (carte jouée, capacité, déclencheur, pouvoir, Ultime). */
 export interface EffectRef {

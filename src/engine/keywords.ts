@@ -89,7 +89,8 @@ export function keywordsIn(text: string): Keyword[] {
     const re = new RegExp(`(?:^|\\n|[-—–•.]\\s*)\\s*${name}(?![\\p{L}])`, 'iu');
     if (re.test(text.trim()) || re.test(`\n${text.trim()}`)) found.add(k);
   }
-  if (/devient [ÉE]ternel/i.test(text)) found.add('Éternel');
+  // « Je deviens Éternel », « devient Éternel », « devenez Éternel »…
+  if (/deven(?:ez|ons)\s+[ÉE]ternel|devien(?:s|t|nent)\s+[ÉE]ternel/i.test(text)) found.add('Éternel');
   return KEYWORDS.filter(k => found.has(k));
 }
 

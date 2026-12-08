@@ -199,6 +199,7 @@ describe('Parade', () => {
     const r = rand(5);
     let s = structuredClone(ready(3, [douleur]));
     const v = createToken(s, 1, verrou)!;
+    s.cards[v].exhausted = true; // un Dessin à blessures vise un allié épuisé
     const d = s.players[0].deck.find(u => s.cards[u].defId.endsWith(douleur.id))!;
     s = applyAction(s, { type: 'MOVE', uid: d, to: 'hand' }).state;
     const before = s.players[0].mana.filter(u => !s.cards[u].exhausted).length;

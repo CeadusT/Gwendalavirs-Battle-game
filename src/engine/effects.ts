@@ -12,7 +12,7 @@
 import type { Answer, Ask, CardDef, EffectRef, GameState, PlayerIndex, Target } from './types';
 import {
   attackOf, bounceCard, categoryOf, changeSpire, costOf, createToken, dealDamage, defOf, destroyCard, discardCard, drawCards, faceDownLegends,
-  gainTempMana, hasKeyword, healHero, healthOf, heroDefOf, hooks, isAlly, log, manaAvailable, moveTo, other, payMana, setSpire, untilMyNextTurn, checkDeaths, enterBoard,
+  gainTempMana, recordPlayed, hasKeyword, healHero, healthOf, heroDefOf, hooks, isAlly, log, manaAvailable, moveTo, other, payMana, setSpire, untilMyNextTurn, checkDeaths, enterBoard,
   type GameEvent,
 } from './core';
 import { activeText, cardKeywords, isLegendDef, isQuick, plainText } from './keywords';
@@ -207,14 +207,21 @@ export class Ctx {
   }
 
   /** Choisit une cible puis lui inflige des blessures. */
+  /** Un Dessin qui inflige des blessures ne vise que les alliés épuisés (sauf « redressé ou non » sur la carte). */
+  dmgFilter(f: TargetFilter = {}): TargetFilter {
+    if (!this.fromDrawing || /redress[ée]e?s?\s+ou\s+non/i.test(plainText(this.def?.text ?? ''))) return f;
+    const test = f.test;
+    return { ...f, test: u => (!isAlly(this.s, u) || this.s.cards[u].exhausted) && (!test || test(u)) };
+  }
+
   hitChosen(amount: number, f: TargetFilter = {}, prompt?: string): { target: Target | null; dealt: number } {
-    const target = this.pick(prompt ?? `inflige ${amount} blessure${amount > 1 ? 's' : ''} à quelle cible ?`, f);
+    const target = this.pick(prompt ?? `inflige ${amount} blessure${amount > 1 ? 's' : ''} à quelle cible ?`, this.dmgFilter(f));
     return { target, dealt: this.hit(target, amount) };
   }
 
   /** Blessures réparties : chaque blessure à une cible, au plus maxTargets cibles différentes. */
   split(amount: number, maxTargets: number, f: TargetFilter = {}) {
-    const targets = this.targets(f);
+    const targets = this.targets(this.dmgFilter(f));
     if (!targets.length || amount <= 0) return;
     const key = (t: Target) => (t.kind === 'hero' ? `h${t.player}` : t.uid);
     const answer = this.ask({ player: this.me, prompt: `${this.name} : répartis ${amount} blessure${amount > 1 ? 's' : ''}${maxTargets < 99 ? ` entre ${maxTargets} cibles au plus` : ''}.`, kind: 'distribute', targets, amount, maxTargets });
@@ -244,8 +251,7 @@ export class Ctx {
     const def = defOf(s, uid);
     payMana(s, player, costOf(s, uid));
     log(s, player, 'play', `${s.players[player].name} répond avec ${def.name}.`);
-    const played = s.played ?? [];
-    s.played = [...played.slice(-39), { n: (played[played.length - 1]?.n ?? 0) + 1, player, defId: s.cards[uid].defId, turn: s.turn, how: 'card' }];
+    recordPlayed(s, player, s.cards[uid].defId, 'card', 'en réponse');
     const before = s.queue.length;
     putIntoPlay(s, uid);
     for (const ref of s.queue.splice(before)) {

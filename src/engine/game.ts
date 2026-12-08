@@ -12,7 +12,7 @@ import { shuffle } from './rng';
 import {
   attackOf, categoryOf, changeSpire, checkDeaths, clampSpire, costOf, dealDamage, defOf, drawCards, emit, enterBoard, hasKeyword, healHero,
   heroAttackOf, heroHasReach, isAlly, isSummoningSick, log, manaAvailable, moveTo, newCardInstance, other, payMana, resetCard, spireLocked, endGame,
-  destroyCard, weaponsOf, createToken,
+  destroyCard, weaponsOf, createToken, recordPlayed,
 } from './core';
 import { abilityReason, answer, drive, extraPlayReason, heroPowerOf, pushEffect, putIntoPlay, quickPlayable, scriptOf } from './effects';
 
@@ -90,11 +90,7 @@ export function cannotTargetReason(state: GameState, target: Target): string | n
 export const canRespond = (state: GameState, player: PlayerIndex) => quickPlayable(state, player).length > 0;
 
 /** Note une carte jouée (historique et mise en avant à l'écran). */
-function record(state: GameState, player: PlayerIndex, defId: string | null, how: 'card' | 'ultimate' | 'power') {
-  if (!defId) return;
-  const played = state.played ?? [];
-  state.played = [...played.slice(-39), { n: (played[played.length - 1]?.n ?? 0) + 1, player, defId, turn: state.turn, how }];
-}
+const record = recordPlayed;
 
 /** Cartes du défenseur qui peuvent intercepter une attaque visant son Héros. */
 export const interceptorsOf = (state: GameState, player: PlayerIndex) =>
@@ -338,6 +334,7 @@ function applyRaw(previous: GameState, action: Action): ActionResult {
       const owner = card.owner;
       const ref = { kind: 'ability' as const, player: owner, uid: action.uid, defId: card.defId, spire: state.players[owner].spire, ability: action.index };
       log(state, owner, 'play', `${defOf(state, action.uid).name} : ${ability.label}.`);
+      record(state, owner, card.defId, 'ability', ability.label);
       if (ability.cost?.mana) payMana(state, owner, ability.cost.mana);
       if (ability.cost?.counter) card.counters -= 1;
       if (ability.cost?.tap) card.exhausted = true;
@@ -558,6 +555,8 @@ function endOfTurnCleanup(state: GameState, me: PlayerIndex) {
   p.heroAttackBonus = 0;
   for (const card of Object.values(state.cards)) {
     card.mods = card.mods.filter(m => m.until > state.turn);
+    // Fin du tour : les Personnages se soignent de leurs blessures (pas les armes : leur usure reste).
+    if (card.zone === 'board' && card.damage > 0 && isAlly(state, card.uid)) card.damage = 0;
     if (card.zone === 'board' && card.owner === me && (hasKeyword(state, card.uid, 'Vigueur') || card.untapAtEnd)) {
       card.exhausted = false;
       card.untapAtEnd = false;

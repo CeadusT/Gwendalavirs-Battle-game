@@ -201,6 +201,7 @@ describe('répartition et réponses', () => {
   it('Orage fulminant : répartition validée (total exact, 2 cibles au plus)', () => {
     let s = game([ellana, ellana], [byId('proto-ewilan-v1-orage-camille')]);
     const a1 = enemyChar(s, 1, 5), a2 = enemyChar(s, 1, 5), a3 = enemyChar(s, 1, 5);
+    for (const u of [a1, a2, a3]) s.cards[u].exhausted = true;
     const orage = s.players[0].deck.find(u => defOf(s, u).id === 'proto-ewilan-v1-orage-camille')!;
     s = act(s, { type: 'MOVE', uid: orage, to: 'hand' });
     s = act(s, { type: 'PLAY_CARD', uid: orage });
@@ -236,5 +237,78 @@ describe('répartition et réponses', () => {
     s = act(s, { type: 'MOVE', uid: pf, to: 'hand' });
     s.players[0].spire = 6;
     expect(applyAction(s, { type: 'PLAY_CARD', uid: pf }).error).toMatch(/Ultime/);
+  });
+});
+
+describe('retours du 9 décembre', () => {
+  it('les Personnages se soignent à la fin du tour (pas le Héros)', () => {
+    let s = game([ellana, ellana]);
+    const a = enemyChar(s, 1, 4);
+    s.cards[a].damage = 2;
+    s.players[1].heroHealth -= 3;
+    s = act(s, { type: 'END_TURN' });
+    expect(s.cards[a].damage).toBe(0);
+    expect(s.players[1].heroHealth).toBe(s.players[1].heroMaxHealth - 3);
+  });
+
+  it('prévention partielle : 1 blessure sur 2 prévenue, la 2e prévention reste pour la suivante', () => {
+    let s = game([ellana, ellana], [byId('ELL-DAG-05')]);
+    s.players[1].prevent = 2; s.players[1].preventUntil = s.turn;
+    const pf = () => { const u = s.players[0].deck.find(x => defOf(s, x).id === 'ELL-DAG-05')!; s = act(s, { type: 'MOVE', uid: u, to: 'hand' }); return u; };
+    // 1re instance : 2 blessures → 2 prévenues ; on teste avec 1 blessure via une Dague.
+    const d = createToken(s, 0, byId('ELL-DAG-02'))!;
+    s = act(s, { type: 'ABILITY', uid: d, index: 0 });
+    s = choose(s, { kind: 'hero', player: 1 });
+    expect(s.players[1].prevent).toBe(1);
+    expect(s.players[1].heroHealth).toBe(s.players[1].heroMaxHealth);
+    const card = pf();
+    s = act(s, { type: 'PLAY_CARD', uid: card });
+    s = choose(s, { kind: 'hero', player: 1 });
+    expect(s.players[1].heroHealth).toBe(s.players[1].heroMaxHealth - 1); // 2 blessures, 1 prévenue
+  });
+
+  it('« Je deviens Éternel » : Pris dans les courants reste sur le terrain à la Spire 4', () => {
+    let s = game([ellana, ellana], [byId('MA-030')]);
+    s.players[0].spire = 4;
+    const u = s.players[0].deck.find(x => defOf(s, x).id === 'MA-030')!;
+    s = act(s, { type: 'MOVE', uid: u, to: 'hand' });
+    s = act(s, { type: 'PLAY_CARD', uid: u });
+    expect(s.cards[u].zone).toBe('board');
+  });
+
+  it('Surcharge orageuse devient Éternelle si elle inflige plus de 2 blessures (avec un bonus)', () => {
+    let s = game([ellana, ellana], [byId('custom-1793227975888')]);
+    const target = enemyChar(s, 1, 6);
+    s.players[0].damageBonus = 1; s.players[0].damageBonusTurn = s.turn;
+    const u = s.players[0].deck.find(x => defOf(s, x).id === 'custom-1793227975888')!;
+    s = act(s, { type: 'MOVE', uid: u, to: 'hand' });
+    s = act(s, { type: 'PLAY_CARD', uid: u });
+    // « redressé ou non » : la cible redressée est permise.
+    expect(s.resolving?.ask.targets?.some(t => t.kind === 'card' && t.uid === target)).toBe(true);
+    s = choose(s, { kind: 'card', uid: target });
+    expect(s.cards[target].damage).toBe(3);
+    expect(s.cards[u].zone).toBe('board');
+    expect(s.cards[u].exhausted).toBe(true);
+  });
+
+  it('un Dessin à blessures ne vise pas un allié redressé', () => {
+    let s = game([ellana, ellana], [byId('ELL-DAG-05')]);
+    const up = enemyChar(s, 1, 4), tapped = enemyChar(s, 1, 4);
+    s.cards[tapped].exhausted = true;
+    const u = s.players[0].deck.find(x => defOf(s, x).id === 'ELL-DAG-05')!;
+    s = act(s, { type: 'MOVE', uid: u, to: 'hand' });
+    s = act(s, { type: 'PLAY_CARD', uid: u });
+    const keys = (s.resolving?.ask.targets ?? []).map(t => (t.kind === 'card' ? t.uid : `h${t.player}`));
+    expect(keys).toContain(tapped);
+    expect(keys).not.toContain(up);
+    expect(keys).toContain('h1');
+  });
+
+  it('historique : capacités et Dagues sacrifiées y apparaissent', () => {
+    let s = game([ellana, ellana]);
+    const d = createToken(s, 0, byId('ELL-DAG-02'))!;
+    s = act(s, { type: 'ABILITY', uid: d, index: 0 });
+    s = choose(s, { kind: 'hero', player: 1 });
+    expect((s.played ?? []).map(e => e.how)).toEqual(['ability', 'sacrifice']);
   });
 });

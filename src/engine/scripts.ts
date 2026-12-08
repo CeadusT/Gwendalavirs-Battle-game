@@ -7,7 +7,7 @@
 import type { GameState, PlayerIndex } from './types';
 import type { Ctx, TargetFilter } from './effects';
 import type { GameEvent } from './core';
-import { attackOf, createToken, defOf, faceDownLegends, healthOf, heroAttackOf, heroDefOf, isAlly, other, untilMyNextTurn } from './core';
+import { attackOf, createToken, recordPlayed, defOf, faceDownLegends, healthOf, heroAttackOf, heroDefOf, isAlly, other, untilMyNextTurn } from './core';
 import { isLegendDef } from './keywords';
 import { RULES } from './rules';
 import { setCardById, setCardByName, tokenDef } from './tokens';
@@ -100,6 +100,7 @@ function sacrificeDagger(c: Ctx, uid: string, bonus = 0) {
   p.daggersCount += 1;
   const even = c.even;
   const odd = c.odd;
+  recordPlayed(s, c.me, s.cards[uid].defId, 'sacrifice', `${amount} blessure${amount > 1 ? 's' : ''}`);
   if (isSac(s, uid)) { s.cards[uid].counters -= 1; c.log('Un compteur du Sac marchombre est sacrifié comme une Dague.'); }
   else c.destroy(uid);
   const target = c.pick(`la Dague sacrifiée inflige ${amount} blessure${amount > 1 ? 's' : ''} à quelle cible ?`, ANY);
@@ -166,7 +167,7 @@ const S: Record<string, CardScript> = {
       if (!card) return;
       const red = defOf(c.s, card).color === 'Rouge';
       c.discard(card);
-      if (red) c.hit(c.pick('carte Rouge défaussée : 2 blessures à un permanent (facultatif).', ANY_CHAR, true), 2);
+      if (red) c.hit(c.pick('carte Rouge défaussée : 2 blessures à un permanent (facultatif).', c.dmgFilter(ANY_CHAR), true), 2);
     },
   },
   'custom-1791754664327': { play: c => c.tempAtk(c.pickCard('quel personnage gagne de l’ATK ?', ANY_CHAR), c.at(3) ? 2 : 1) }, // Instinct de chasseur
