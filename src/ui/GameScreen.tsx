@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type DragEvent as ReactDragEvent, type MouseEvent as ReactMouseEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type DragEvent as ReactDragEvent, type MouseEvent as ReactMouseEvent } from 'react';
 import type { Action, Answer, CardDef, GameState, PlayerIndex, Target } from '../engine/types';
 import { HERO_ATTACKER } from '../engine/types';
 import { KEYWORDS } from '../engine/keywords';
@@ -49,6 +49,13 @@ const POS = {
 } as const;
 
 type DragFrom = 'hand' | 'board' | 'hero';
+type Point = { x: number; y: number };
+/** Blessure (ou soin) affichée par-dessus une carte ou un Héros. */
+interface Hit { id: number; x: number; y: number; amount: number; heal: boolean }
+
+/** Image vide : remplace l'aperçu du navigateur pendant un glisser d'attaque (la flèche suffit). */
+const EMPTY_DRAG_IMAGE = typeof Image !== 'undefined' ? Object.assign(new Image(), { src: 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7' }) : null;
+let hitCounter = 0;
 type Hover = { def: CardDef; stats?: CardStats; note?: string } | null;
 
 export function GameScreen({ initial, hotseat: localHotseat, onRematch, onQuit, online }: Props) {
@@ -68,6 +75,13 @@ export function GameScreen({ initial, hotseat: localHotseat, onRematch, onQuit, 
   const [revealedFor, setRevealedFor] = useState<PlayerIndex | null>(null);
   const [scale, setScale] = useState(1);
   const [picked, setPicked] = useState<string[]>([]);
+  // Flèche d'attaque (coordonnées de la scène 1920 × 1080).
+  const [aim, setAim] = useState<{ from: Point; to: Point } | null>(null);
+  const [hits, setHits] = useState<Hit[]>([]);
+  const [shaking, setShaking] = useState<Set<string>>(new Set());
+  const stageRef = useRef<HTMLDivElement>(null);
+  const rects = useRef<Map<string, Point>>(new Map());
+  const prevState = useRef<GameState>(state);
   const toastTimer = useRef<number>(0);
 
   // Le joueur qui a la main est toujours en bas de l'écran.
@@ -95,6 +109,82 @@ export function GameScreen({ initial, hotseat: localHotseat, onRematch, onQuit, 
     window.addEventListener('resize', fit);
     return () => window.removeEventListener('resize', fit);
   }, []);
+
+  /** Point de l'écran → coordonnées de la scène. */
+  const toStage = useCallback((clientX: number, clientY: number): Point => {
+    const r = stageRef.current?.getBoundingClientRect();
+    if (!r) return { x: clientX, y: clientY };
+    return { x: ((clientX - r.left) / r.width) * STAGE_W, y: ((clientY - r.top) / r.height) * STAGE_H };
+  }, []);
+  const centerOf = useCallback((el: Element): Point => {
+    const r = el.getBoundingClientRect();
+    return toStage(r.left + r.width / 2, r.top + r.height / 2);
+  }, [toStage]);
+
+  // Position de chaque carte du terrain et des Héros, mémorisée après chaque rendu
+  // (pour placer l'animation même si la carte vient d'être détruite).
+  useLayoutEffect(() => {
+    const stage = stageRef.current;
+    if (!stage) return;
+    const next = new Map<string, Point>();
+    stage.querySelectorAll<HTMLElement>('[data-hit]').forEach(el => next.set(el.dataset.hit!, centerOf(el)));
+    // Blessures et soins depuis l'état précédent.
+    const before = prevState.current;
+    if (before !== state) {
+      const found: Hit[] = [];
+      const shake = new Set<string>();
+      for (const pl of [0, 1] as PlayerIndex[]) {
+        const delta = before.players[pl].heroHealth - state.players[pl].heroHealth;
+        const at = next.get(`h${pl}`) ?? rects.current.get(`h${pl}`);
+        if (delta && at) { found.push({ id: ++hitCounter, ...at, amount: Math.abs(delta), heal: delta < 0 }); if (delta > 0) shake.add(`h${pl}`); }
+      }
+      for (const pl of [0, 1] as PlayerIndex[]) {
+        for (const uid of before.players[pl].board) {
+          const old = before.cards[uid];
+          const now = state.cards[uid];
+          const at = rects.current.get(uid) ?? next.get(uid);
+          if (!old || !at) continue;
+          const died = !now || now.zone !== 'board';
+          const delta = died ? Math.max(1, healthOf(before, uid) - old.damage) : now.damage - old.damage;
+          // Une carte détruite par un effet (pas des blessures) n'affiche rien.
+          if (died && !(state.log.slice(before.log.length).some(l => /blessure|attaque|réplique/i.test(l.text)))) continue;
+          if (delta) { found.push({ id: ++hitCounter, ...at, amount: Math.abs(delta), heal: delta < 0 }); if (delta > 0 && !died) shake.add(uid); }
+        }
+      }
+      if (found.length) {
+        setHits(h => [...h, ...found]);
+        const ids = new Set(found.map(f => f.id));
+        window.setTimeout(() => setHits(h => h.filter(x => !ids.has(x.id))), 1100);
+      }
+      if (shake.size) {
+        setShaking(shake);
+        window.setTimeout(() => setShaking(new Set()), 450);
+      }
+      prevState.current = state;
+    }
+    rects.current = next;
+  });
+
+  // Pendant un glisser d'attaque, la flèche suit la souris.
+  useEffect(() => {
+    if (!aim) return;
+    const move = (e: DragEvent | MouseEvent) => {
+      if (e.clientX === 0 && e.clientY === 0) return; // dernier événement d'un glisser
+      const to = toStage(e.clientX, e.clientY);
+      setAim(a => (a ? { ...a, to } : a));
+    };
+    document.addEventListener('dragover', move);
+    document.addEventListener('mousemove', move);
+    return () => { document.removeEventListener('dragover', move); document.removeEventListener('mousemove', move); };
+  }, [!!aim, toStage]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Attaquant sélectionné au clic : la flèche part de lui.
+  useEffect(() => {
+    if (drag) return;
+    if (!selected) { setAim(null); return; }
+    const el = stageRef.current?.querySelector(`[data-hit="${selected === HERO_ATTACKER ? `h${state.active}` : selected}"]`);
+    if (el) { const from = centerOf(el); setAim({ from, to: from }); }
+  }, [selected]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const showToast = useCallback((text: string) => {
     setToast(text);
@@ -212,8 +302,13 @@ export function GameScreen({ initial, hotseat: localHotseat, onRematch, onQuit, 
       setHover(null);
       setSelected(null);
       setDrag({ uid, from });
+      if (from !== 'hand') {
+        if (EMPTY_DRAG_IMAGE) e.dataTransfer.setDragImage(EMPTY_DRAG_IMAGE, 0, 0);
+        const start = centerOf(e.currentTarget);
+        setAim({ from: start, to: toStage(e.clientX, e.clientY) });
+      }
     },
-    onDragEnd: () => setDrag(null),
+    onDragEnd: () => { setDrag(null); setAim(null); },
   });
 
   const dropTarget = (accept: (d: { uid: string; from: DragFrom }) => boolean, onDrop: (uid: string) => void) => ({
@@ -229,6 +324,7 @@ export function GameScreen({ initial, hotseat: localHotseat, onRematch, onQuit, 
       e.stopPropagation();
       const { uid } = drag;
       setDrag(null);
+      setAim(null);
       onDrop(uid);
     },
   });
@@ -369,7 +465,8 @@ export function GameScreen({ initial, hotseat: localHotseat, onRematch, onQuit, 
         <div className="heroWrap" style={{ top: POS.hero[pos] }}>
           <div className="hero-name">{heroDef?.name ?? p.name}<br /><small style={{ fontSize: 13, opacity: .8 }}>{p.name}</small></div>
           <div
-            className={`portrait${p.heroExhausted ? ' is-tapped' : ''}${selected === HERO_ATTACKER && mine ? ' is-selected' : ''}${heroTargetable ? ' is-target' : ''}${askTargets.has(`h${player}`) ? ' is-choice' : ''}`}
+            data-hit={`h${player}`}
+            className={`portrait${shaking.has(`h${player}`) ? ' is-hit' : ''}${p.heroExhausted ? ' is-tapped' : ''}${selected === HERO_ATTACKER && mine ? ' is-selected' : ''}${heroTargetable ? ' is-target' : ''}${askTargets.has(`h${player}`) ? ' is-choice' : ''}`}
             style={heroStyle}
             onClick={() => (askTargets.has(`h${player}`) ? choose({ kind: 'hero', player }) : mine ? select(HERO_ATTACKER) : heroTargetable && attack({ kind: 'hero', player }))}
             onContextMenu={e => heroMenu(e, player)}
@@ -424,10 +521,10 @@ export function GameScreen({ initial, hotseat: localHotseat, onRematch, onQuit, 
             const ready = mine && myTurn && canAct && !cannotAttackReason(state, uid);
             const cls = [
               'slot', card.exhausted && 'is-tapped', mine && isSummoningSick(state, uid) && !card.exhausted && 'is-sick',
-              selected === uid && 'is-selected', attackable && 'is-attackable', ready && selected !== uid && 'is-ready', askTargets.has(uid) && 'is-choice',
+              selected === uid && 'is-selected', attackable && 'is-attackable', ready && selected !== uid && 'is-ready', askTargets.has(uid) && 'is-choice', shaking.has(uid) && 'is-hit',
             ].filter(Boolean).join(' ');
             return (
-              <div key={uid} className={cls}
+              <div key={uid} className={cls} data-hit={uid}
                 onClick={e => (askTargets.has(uid) ? choose({ kind: 'card', uid }) : mine ? select(uid, e) : attackable ? attack({ kind: 'card', uid }) : selected && showToast(cannotTargetReason(state, { kind: 'card', uid }) ?? ''))}
                 onContextMenu={e => cardMenu(e, uid)}
                 {...hoverProps(uid)}
@@ -462,7 +559,7 @@ export function GameScreen({ initial, hotseat: localHotseat, onRematch, onQuit, 
 
   return (
     <div className="game" onClick={() => setMenu(null)}>
-      <div className="stage" style={{ '--scale': scale } as CSSProperties}>
+      <div className="stage" ref={stageRef} style={{ '--scale': scale } as CSSProperties}>
         <div className="table"><div className="mat"><div className="mat-mid" /></div></div>
 
         {/* Main adverse, face cachée */}
@@ -551,6 +648,13 @@ export function GameScreen({ initial, hotseat: localHotseat, onRematch, onQuit, 
             </div>
           </div>
         )}
+
+        {aim && Math.hypot(aim.to.x - aim.from.x, aim.to.y - aim.from.y) > 30 && <AttackArrow from={aim.from} to={aim.to} />}
+        {hits.map(h => (
+          <div key={h.id} className={`hit${h.heal ? ' hit--heal' : ''}`} style={{ left: h.x, top: h.y }}>
+            <span>{h.heal ? '+' : '−'}{h.amount}</span>
+          </div>
+        ))}
 
         {toast && <div className="toast">{toast}</div>}
       </div>
@@ -675,5 +779,30 @@ export function GameScreen({ initial, hotseat: localHotseat, onRematch, onQuit, 
         </div>
       )}
     </div>
+  );
+}
+
+/** Flèche d'attaque : une courbe de l'attaquant au curseur, terminée par une pointe. */
+function AttackArrow({ from, to }: { from: Point; to: Point }) {
+  const dx = to.x - from.x;
+  const dy = to.y - from.y;
+  const len = Math.hypot(dx, dy);
+  // Point de contrôle décalé sur le côté : la flèche s'arrondit légèrement.
+  const cx = from.x + dx / 2 - dy * 0.18;
+  const cy = from.y + dy / 2 + dx * 0.18;
+  const angle = Math.atan2(to.y - cy, to.x - cx);
+  const head = 34;
+  const back = { x: to.x - Math.cos(angle) * head * 0.8, y: to.y - Math.sin(angle) * head * 0.8 };
+  const wing = (sign: number) => `${to.x - Math.cos(angle - sign * 0.5) * head},${to.y - Math.sin(angle - sign * 0.5) * head}`;
+  return (
+    <svg className="aim" width={STAGE_W} height={STAGE_H} viewBox={`0 0 ${STAGE_W} ${STAGE_H}`}>
+      <defs>
+        <filter id="aimGlow" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="5" /></filter>
+      </defs>
+      <path d={`M${from.x},${from.y} Q${cx},${cy} ${back.x},${back.y}`} className="aim-glow" filter="url(#aimGlow)" />
+      <path d={`M${from.x},${from.y} Q${cx},${cy} ${back.x},${back.y}`} className="aim-line" style={{ strokeDasharray: `${Math.max(8, len / 30)} 10` }} />
+      <circle cx={from.x} cy={from.y} r={14} className="aim-origin" />
+      <polygon points={`${to.x},${to.y} ${wing(1)} ${back.x},${back.y} ${wing(-1)}`} className="aim-head" />
+    </svg>
   );
 }
