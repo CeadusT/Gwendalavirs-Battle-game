@@ -12,14 +12,23 @@ export interface MatchSetup {
   hotseat: boolean;
 }
 
+/** Jeu en ligne : le joueur 1 du menu (nom + deck) héberge ou rejoint. */
+export interface OnlineRequest {
+  mode: 'host' | 'join';
+  code?: string;
+  name: string;
+  deck: DeckList;
+}
+
 interface Props {
   initial: MatchSetup | null;
   onStart: (setup: MatchSetup) => void;
+  onOnline: (request: OnlineRequest) => void;
   /** Ouvre l'éditeur de deck (deck = null : nouveau deck). */
   onEditDeck: (deck: DeckList | null) => void;
 }
 
-export function Menu({ initial, onStart, onEditDeck }: Props) {
+export function Menu({ initial, onStart, onOnline, onEditDeck }: Props) {
   useImagesVersion();
   const imagesInput = useRef<HTMLInputElement>(null);
   const [imported, setImported] = useState<DeckList[]>(loadImportedDecks);
@@ -29,6 +38,7 @@ export function Menu({ initial, onStart, onEditDeck }: Props) {
   const [choice, setChoice] = useState<[number, number]>([indexOf(initial?.players[0].deck), initial ? indexOf(initial.players[1].deck) : Math.min(1, decks.length - 1)]);
   const [hotseat, setHotseat] = useState(initial?.hotseat ?? true);
   const [message, setMessage] = useState<string | null>(null);
+  const [code, setCode] = useState('');
   const fileInput = useRef<HTMLInputElement>(null);
 
   const importFiles = async (files: FileList | null) => {
@@ -124,6 +134,17 @@ export function Menu({ initial, onStart, onEditDeck }: Props) {
         <input ref={fileInput} type="file" accept=".json,application/json" multiple hidden onChange={e => importFiles(e.target.files)} />
         <input ref={imagesInput} type="file" accept=".json,application/json" hidden onChange={e => importImages(e.target.files?.[0])} />
         {message && <p className="menu-message">{message}</p>}
+        <section className="menu-online">
+          <h2>Jouer en ligne</h2>
+          <p className="menu-hint">Avec le nom et le deck du joueur 1. L’hôte reçoit un code et le donne à son adversaire, qui le tape ici.</p>
+          <div className="row-online">
+            <button className="btn btn-primary" onClick={() => onOnline({ mode: 'host', name: names[0].trim() || 'Joueur 1', deck: decks[choice[0]] })}>Héberger une partie</button>
+            <span>ou</span>
+            <input className="code" placeholder="CODE" value={code} maxLength={8} onChange={e => setCode(e.target.value)}
+              onKeyDown={e => e.key === 'Enter' && code.trim() && onOnline({ mode: 'join', code, name: names[0].trim() || 'Joueur 1', deck: decks[choice[0]] })} />
+            <button className="btn" disabled={!code.trim()} onClick={() => onOnline({ mode: 'join', code, name: names[0].trim() || 'Joueur 1', deck: decks[choice[0]] })}>Rejoindre</button>
+          </div>
+        </section>
         <p className="menu-hint">« Créer un deck » utilise les cartes du set « D’un monde à l’autre », livrées avec le logiciel. Les decks du deckbuilder s’importent avec « Exporter pour le jeu ».</p>
         <p className="menu-hint">{imageCount() ? `${imageCount()} illustrations chargées.` : 'Pas encore d’illustrations : importe un export de bibliothèque du deckbuilder (Card Studio → Exporter JSON).'}</p>
       </div>

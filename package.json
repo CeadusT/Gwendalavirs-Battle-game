@@ -1,7 +1,7 @@
 {
   "name": "gwendalavirs-battle-game",
   "productName": "Gwendalavir's Battle",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "Logiciel pour jouer à Gwendalavir's Battle, le TCG.",
   "private": true,
   "main": "electron/main.cjs",
@@ -16,6 +16,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "peerjs": "1.5.5",
     "react": "19.3.0",
     "react-dom": "19.3.0"
   },

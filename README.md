@@ -3,8 +3,8 @@
 Application à installer (Windows, macOS, Linux) pour jouer à **Gwendalavir’s Battle**, le TCG.
 Les decks se construisent dans le [deckbuilder](https://ceadust.github.io/Gwendalavirs-Battle/), puis s’importent ici.
 
-Version actuelle : **0.6**.
-- Partie locale à deux joueurs sur le même ordinateur.
+Version actuelle : **0.7**.
+- Partie locale à deux joueurs sur le même ordinateur, **ou en ligne** : un joueur héberge et donne un code, l’autre le tape pour rejoindre.
 - Plateau façon Hearthstone et règles actuelles (mana légendaire, Spire qui monte seule, Interception).
 - Le set « D’un monde à l’autre » est intégré, avec un éditeur de deck.
 - **Les effets des cartes du set 1 s’appliquent tout seuls** : blessures, pioche, jetons, Spire, déclencheurs, pouvoirs des Héros, Ultimes, capacités activées. Quand un effet demande un choix (une cible, une option, des cartes), une question s’affiche et les cibles possibles s’allument en doré.
@@ -29,6 +29,14 @@ Version actuelle : **0.6**.
 - **Effets automatiques** : jouer une carte, utiliser le pouvoir du Héros (son coût est sur le bouton), jouer un Ultime ou une capacité (clic sur la carte du terrain → menu) lance l’effet. Les déclencheurs (« quand un allié meurt… », « quand la Spire change… ») se résolvent seuls, dans l’ordre.
 - **Bac à sable (clic droit)** pour appliquer à la main les effets pas encore programmés : blessures, soins, ATK / PV, mots-clés, boucliers, Spire, pioche, déplacer une carte, engager / redresser, abandonner.
 - **Annuler** la dernière action (bouton ou Ctrl+Z) et **écran « passe l’ordinateur »** pour ne pas voir la main de l’autre.
+
+## Jouer en ligne
+
+1. Dans le menu, choisis ton nom et ton deck (joueur 1).
+2. L’un clique **Héberger une partie** : un code de 5 lettres s’affiche.
+3. L’autre tape ce code et clique **Rejoindre**. La partie démarre aussitôt.
+
+Les deux ordinateurs se parlent directement (WebRTC). Le service gratuit PeerJS sert seulement à se trouver grâce au code : il n’y a aucun serveur de jeu à laisser allumé. L’ordinateur de l’hôte fait tourner la partie. Chacun voit ses propres illustrations. Les deux joueurs doivent avoir la même version du logiciel. Sur certains réseaux très fermés (entreprise, école), la connexion directe peut échouer.
 
 ## Règles
 

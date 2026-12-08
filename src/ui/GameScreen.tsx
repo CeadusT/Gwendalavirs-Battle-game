@@ -12,11 +12,22 @@ import { ContextMenu, type MenuItem } from './ContextMenu';
 import { cardPalette } from './cardStyle';
 import { cardImage } from '../data/images';
 
+/** Partie en ligne : l'état vient du réseau, le joueur local est toujours en bas. */
+export interface OnlineView {
+  seat: PlayerIndex;
+  state: GameState;
+  isHost: boolean;
+  act: (action: Action) => string | null;
+  /** Message réseau (connexion perdue…) */
+  notice: string | null;
+}
+
 interface Props {
   initial: GameState;
   hotseat: boolean;
   onRematch: () => void;
   onQuit: () => void;
+  online?: OnlineView;
 }
 
 const STAGE_W = 1920;
@@ -40,9 +51,10 @@ const POS = {
 type DragFrom = 'hand' | 'board' | 'hero';
 type Hover = { def: CardDef; stats?: CardStats; note?: string } | null;
 
-export function GameScreen({ initial, hotseat, onRematch, onQuit }: Props) {
+export function GameScreen({ initial, hotseat: localHotseat, onRematch, onQuit, online }: Props) {
   const [history, setHistory] = useState<GameState[]>([initial]);
-  const state = history[history.length - 1];
+  const state = online ? online.state : history[history.length - 1];
+  const hotseat = online ? false : localHotseat;
   const [selected, setSelected] = useState<string | null>(null);
   const [hover, setHover] = useState<Hover>(null);
   const [toast, setToast] = useState<string | null>(null);
@@ -61,13 +73,20 @@ export function GameScreen({ initial, hotseat, onRematch, onQuit }: Props) {
   // Le joueur qui a la main est toujours en bas de l'écran.
   // Question d'un effet : c'est le joueur interrogé qui a la main.
   const ask = state.resolving?.ask ?? null;
-  const viewer: PlayerIndex = state.phase === 'mulligan' ? state.mulliganPlayer : ask ? ask.player : reactor ? other(state.active) : state.active;
+  const viewer: PlayerIndex = online ? online.seat : state.phase === 'mulligan' ? state.mulliganPlayer : ask ? ask.player : reactor ? other(state.active) : state.active;
+  // En ligne, chacun ne répond qu'à ce qui le concerne.
+  const myAsk = !!ask && ask.player === viewer;
+  const myMulligan = state.phase === 'mulligan' && state.mulliganPlayer === viewer;
+  const myIntercept = !!state.pending && state.pending.defender === viewer;
+  const waitingFor = online && state.phase !== 'over'
+    ? (ask && !myAsk ? ask.player : state.phase === 'mulligan' && !myMulligan ? state.mulliganPlayer : state.pending && !myIntercept ? state.pending.defender : null)
+    : null;
   const top = other(viewer);
   const needsPass = hotseat && state.phase !== 'over' && revealedFor !== viewer;
   const myTurn = viewer === state.active && !reactor && state.phase === 'playing';
   const canAct = !needsPass && state.phase === 'playing' && !state.pending && !ask;
   const targetKey = (t: Target) => (t.kind === 'hero' ? `h${t.player}` : t.uid);
-  const askTargets = new Set(ask?.kind === 'target' && !needsPass ? (ask.targets ?? []).map(targetKey) : []);
+  const askTargets = new Set(ask?.kind === 'target' && !needsPass && myAsk ? (ask.targets ?? []).map(targetKey) : []);
   const choose = (value: Answer) => { if (dispatch({ type: 'CHOOSE', answer: value })) setPicked([]); };
 
   useEffect(() => {
@@ -89,9 +108,14 @@ export function GameScreen({ initial, hotseat, onRematch, onQuit }: Props) {
       showToast(result.error);
       return false;
     }
+    if (online) {
+      const error = online.act(action);
+      if (error) { showToast(error); return false; }
+      return true;
+    }
     setHistory(h => [...h.slice(-HISTORY_LIMIT), result.state]);
     return true;
-  }, [state, showToast]);
+  }, [state, showToast, online]);
 
   const undo = useCallback(() => {
     setHistory(h => (h.length > 1 ? h.slice(0, -1) : h));
@@ -473,7 +497,7 @@ export function GameScreen({ initial, hotseat, onRematch, onQuit }: Props) {
         </div>
 
         {/* Fin du tour, réaction, infos */}
-        {state.phase === 'playing' && !state.pending && !ask && (
+        {!online && state.phase === 'playing' && !state.pending && !ask && (
           <button className="reactBtn" onClick={() => { setReactor(r => !r); setSelected(null); }}>
             {reactor ? 'Fin de la réaction' : 'Réaction adverse'}
           </button>
@@ -483,7 +507,7 @@ export function GameScreen({ initial, hotseat, onRematch, onQuit }: Props) {
         </button>
         <div className="turnInfo">TOUR {state.turn}<br />{state.players[state.active].name}</div>
         <div className="topBtns">
-          <button onClick={undo} title="Annuler la dernière action (Ctrl+Z)">Annuler</button>
+          {!online && <button onClick={undo} title="Annuler la dernière action (Ctrl+Z)">Annuler</button>}
           <button onClick={onQuit}>Quitter</button>
         </div>
 
@@ -496,7 +520,10 @@ export function GameScreen({ initial, hotseat, onRematch, onQuit }: Props) {
           </div>
         )}
 
-        {ask && !needsPass && ask.kind !== 'cards' && (
+        {waitingFor !== null && <div className="ask ask--wait"><div className="ask-prompt">{state.players[waitingFor].name} réfléchit…</div></div>}
+        {online?.notice && <div className="ask ask--wait"><div className="ask-prompt">{online.notice}</div></div>}
+
+        {ask && myAsk && !needsPass && ask.kind !== 'cards' && (
           <div className="ask">
             <div className="ask-who">{state.players[ask.player].name} · {state.resolving!.ref.defId ? state.defs[state.resolving!.ref.defId]?.name : 'Effet'}</div>
             <div className="ask-prompt">{ask.prompt}</div>
@@ -529,7 +556,7 @@ export function GameScreen({ initial, hotseat, onRematch, onQuit }: Props) {
       </div>
 
       {/* Choix de cartes demandé par un effet */}
-      {ask?.kind === 'cards' && !needsPass && (
+      {ask?.kind === 'cards' && myAsk && !needsPass && (
         <div className="overlay">
           <div className="dialog">
             <h2>{ask.prompt}</h2>
@@ -558,7 +585,7 @@ export function GameScreen({ initial, hotseat, onRematch, onQuit }: Props) {
       {menu && <ContextMenu x={menu.x} y={menu.y} items={menu.items} onClose={() => setMenu(null)} />}
 
       {/* Interception : le défenseur décide */}
-      {state.pending && !needsPass && (
+      {state.pending && myIntercept && !needsPass && (
         <div className="overlay">
           <div className="dialog">
             <h2>{state.players[state.pending.defender].name} : intercepter ?</h2>
@@ -581,7 +608,7 @@ export function GameScreen({ initial, hotseat, onRematch, onQuit }: Props) {
       )}
 
       {/* Mulligan */}
-      {state.phase === 'mulligan' && !needsPass && (
+      {myMulligan && !needsPass && (
         <div className="overlay">
           <div className="dialog">
             <h2>Mulligan — {me.name}</h2>
@@ -639,9 +666,10 @@ export function GameScreen({ initial, hotseat, onRematch, onQuit }: Props) {
             <h2>{state.winner === null ? 'Égalité' : `${state.players[state.winner].name} gagne !`}</h2>
             <p>{state.log[state.log.length - 1]?.text}</p>
             <div className="dialog-buttons">
-              <button className="btn" onClick={undo}>Annuler le dernier coup</button>
+              {!online && <button className="btn" onClick={undo}>Annuler le dernier coup</button>}
               <button className="btn" onClick={onQuit}>Menu</button>
-              <button className="btn btn-primary" onClick={onRematch}>Revanche</button>
+              {(!online || online.isHost) && <button className="btn btn-primary" onClick={onRematch}>Revanche</button>}
+              {online && !online.isHost && <span className="dialog-hint">L’hôte peut relancer une revanche.</span>}
             </div>
           </div>
         </div>
