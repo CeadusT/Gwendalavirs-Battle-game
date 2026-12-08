@@ -1,0 +1,154 @@
+/* Dagues, Sac marchombre, verrou de Spire, Héros Ts'lich, Coureur des toits, Blocage précis. */
+import { describe, expect, it } from 'vitest';
+import { applyAction, createGame, defOf } from './game';
+import { createToken, healthOf } from './core';
+import { SET1_CARDS } from '../data/pool';
+import type { Action, Answer, CardDef, DeckList, GameState, PlayerIndex } from './types';
+
+const byId = (id: string) => SET1_CARDS.find(c => c.id === id)!;
+const byName = (name: string) => SET1_CARDS.find(c => c.name === name)!;
+const filler = byName('Frontalier');
+
+function game(heroes: [CardDef, CardDef], extra: CardDef[] = []): GameState {
+  const deck = (hero: CardDef): DeckList => ({ name: 'T', hero, cards: [{ card: { ...filler, type: 'Personnage' }, quantity: 20 }, ...extra.map(card => ({ card, quantity: 2 }))] });
+  let s = createGame({ decks: [deck(heroes[0]), deck(heroes[1])], names: ['A', 'B'], seed: 3, firstPlayer: 0 });
+  s = act(s, { type: 'MULLIGAN', player: 0, uids: [] });
+  s = act(s, { type: 'MULLIGAN', player: 1, uids: [] });
+  s = structuredClone(s);
+  for (const p of s.players) { p.tempMana = 20; p.tempManaTurn = s.turn; }
+  return s;
+}
+function act(s: GameState, a: Action): GameState {
+  const r = applyAction(s, a);
+  if (r.error) throw new Error(r.error);
+  return r.state;
+}
+const choose = (s: GameState, answer: Answer) => act(s, { type: 'CHOOSE', answer });
+const enemyChar = (s: GameState, player: PlayerIndex, hp: number) => {
+  const uid = createToken(s, player, { ...filler, id: `dummy${hp}`, name: `Cible ${hp}`, attack: 1, health: hp })!;
+  return uid;
+};
+
+const ellana = byId('custom-1793556793976');
+const tslich = byId('tslich-hero-verrou-v1');
+
+describe('Dagues', () => {
+  it('sacrifices successifs : 1, 3 puis 5 blessures', () => {
+    let s = game([ellana, ellana]);
+    for (let n = 0; n < 3; n++) createToken(s, 0, byId('ELL-DAG-02'));
+    const daggers = s.players[0].board.slice();
+    const hp = s.players[1].heroHealth;
+    s.players[0].spire = 2; // Spire paire, pas de Personnage visé : pas d'effet bonus
+    for (const d of daggers) {
+      s = act(s, { type: 'ABILITY', uid: d, index: 0 });
+      s = choose(s, { kind: 'hero', player: 1 });
+    }
+    expect(hp - s.players[1].heroHealth).toBe(1 + 3 + 5);
+    expect(s.players[0].board).toHaveLength(0);
+  });
+
+  it('Spire impaire : Ricochet, les blessures en trop vont au Héros adverse', () => {
+    let s = game([ellana, ellana]);
+    s.players[0].spire = 3;
+    const target = enemyChar(s, 1, 1);
+    s.players[0].daggersTurn = s.turn; s.players[0].daggersCount = 2; // prochaine Dague : 5 blessures
+    const d = createToken(s, 0, byId('ELL-DAG-02'))!;
+    const hp = s.players[1].heroHealth;
+    s = act(s, { type: 'ABILITY', uid: d, index: 0 });
+    s = choose(s, { kind: 'card', uid: target });
+    expect(s.cards[target]?.zone === 'board').toBe(false);
+    expect(hp - s.players[1].heroHealth).toBe(4);
+  });
+
+  it('Spire paire : Récupération, une Dague revient si un Personnage est détruit', () => {
+    let s = game([ellana, ellana]);
+    s.players[0].spire = 2;
+    const target = enemyChar(s, 1, 1);
+    const d = createToken(s, 0, byId('ELL-DAG-02'))!;
+    s = act(s, { type: 'ABILITY', uid: d, index: 0 });
+    s = choose(s, { kind: 'card', uid: target });
+    expect(s.players[0].board.map(u => defOf(s, u).name)).toEqual(['Dague']);
+  });
+
+  it('pouvoir d’Ellana : créer une Dague, puis le Sac marchombre la garde en compteur', () => {
+    let s = game([ellana, ellana]);
+    s = act(s, { type: 'HERO_POWER', player: 0 });
+    s = choose(s, 0);
+    expect(s.players[0].board.map(u => defOf(s, u).name)).toEqual(['Dague']);
+    const sac = createToken(s, 0, byId('custom-1796681086878'))!;
+    s.players[0].heroPowerTurn = 0;
+    s = act(s, { type: 'HERO_POWER', player: 0 });
+    s = choose(s, 0);
+    s = choose(s, true); // dans le Sac
+    expect(s.cards[sac].counters).toBe(1);
+    // Le compteur se sacrifie comme une Dague.
+    s.players[0].heroPowerTurn = 0;
+    const hp = s.players[1].heroHealth;
+    s = act(s, { type: 'HERO_POWER', player: 0 });
+    s = choose(s, 1);
+    s = choose(s, { kind: 'card', uid: sac });
+    s = choose(s, { kind: 'hero', player: 1 });
+    expect(s.cards[sac].counters).toBe(0);
+    expect(hp - s.players[1].heroHealth).toBe(1);
+  });
+});
+
+describe('Spires', () => {
+  it('Griffe verrouille une Spire : les effets « ➔ Spire » adverses ne marchent plus à ce niveau', () => {
+    let s = game([tslich, ellana], [byId('tslich-griffe-imagination-v1')]);
+    s.players[0].spire = 1; s.players[1].spire = 3;
+    const griffe = s.players[0].deck.find(u => defOf(s, u).id === 'tslich-griffe-imagination-v1')!;
+    s = act(s, { type: 'MOVE', uid: griffe, to: 'hand' });
+    s = act(s, { type: 'PLAY_CARD', uid: griffe });
+    s = choose(s, 3); // Spire 3
+    // Héros Ts'lich : il a touché à la Spire adverse → jeton Raï.
+    expect(s.resolving?.ask.kind).toBe('confirm');
+    s = choose(s, true);
+    expect(s.players[1].lockedTier).toEqual({ level: 3, until: s.turn + 1 });
+    expect(s.players[0].board.some(u => /raï/i.test(defOf(s, u).name))).toBe(true);
+    expect(s.players[0].heroExhausted).toBe(true);
+  });
+
+  it('Coureur des toits revient en main après avoir attaqué', () => {
+    let s = game([ellana, ellana], [byId('MAR-MVT-01')]);
+    const runner = s.players[0].deck.find(u => defOf(s, u).id === 'MAR-MVT-01')!;
+    s = act(s, { type: 'MOVE', uid: runner, to: 'board' });
+    s.cards[runner].enteredOnTurn = 0;
+    s = act(s, { type: 'ATTACK', attacker: runner, target: { kind: 'hero', player: 1 } });
+    expect(s.players[1].heroHealth).toBe(s.players[1].heroMaxHealth - 2);
+    expect(s.cards[runner].zone).toBe('hand');
+  });
+
+  it('Blocage précis en Spire impaire : 2 blessures prévenues → l’adversaire bouge de Spire', () => {
+    let s = game([ellana, ellana], [byId('custom-1796573889805')]);
+    s.players[0].spire = 1;
+    const b = s.players[0].deck.find(u => defOf(s, u).id === 'custom-1796573889805')!;
+    s = act(s, { type: 'MOVE', uid: b, to: 'hand' });
+    s = act(s, { type: 'PLAY_CARD', uid: b });
+    const attacker = enemyChar(s, 1, 3);
+    s.cards[attacker].attackBonus = 1; // 2 ATK
+    s = act(s, { type: 'END_TURN' });
+    s.cards[attacker].enteredOnTurn = 0;
+    const before = s.players[0].heroHealth;
+    // Prévention « ce tour » : on la remet pour le tour adverse (Rapide, jouée en réponse).
+    s.players[0].prevent = 2; s.players[0].preventUntil = s.turn; s.players[0].blocage = { turn: s.turn, defId: s.cards[b].defId };
+    s = act(s, { type: 'ATTACK', attacker, target: { kind: 'hero', player: 0 } });
+    expect(s.players[0].heroHealth).toBe(before);
+    expect(s.resolving?.ask.kind).toBe('option');
+    const sp = s.players[1].spire;
+    s = choose(s, 1);
+    expect(s.players[1].spire).toBe(sp - 1);
+  });
+
+  it('Assassinat parfait : détruit et inflige ses PV au Héros adverse', () => {
+    let s = game([ellana, ellana], [byId('custom-1796680390508')]);
+    const target = enemyChar(s, 1, 4);
+    // Légendaire : c'est une carte de mana, jouée en Ultime à la Spire 6.
+    const card = s.players[0].mana.find(u => defOf(s, u).id === 'custom-1796680390508')!;
+    s.players[0].spire = 6;
+    s = act(s, { type: 'ULTIMATE', uid: card });
+    s = choose(s, { kind: 'card', uid: target });
+    expect(s.players[1].heroHealth).toBe(s.players[1].heroMaxHealth - 4);
+    void healthOf;
+  });
+});

@@ -178,6 +178,7 @@ export function createGame({ decks, names, seed, firstPlayer = 0 }: NewGameOptio
       heroExhausted: false, heroAttackBonus: 0, shields: 0, heroPowerTurn: 0, heroTriggerTurn: 0,
       prevent: 0, preventUntil: 0, fortress: false, damageBonus: 0, damageBonusTurn: 0, tempMana: 0, tempManaTurn: 0, freePlayTurn: 0, noHealTurn: 0,
       spireLockUntil: 0, spireWatch: [], untargetableUntil: 0, nextCharBuff: null, heroNoRiposteTurn: 0, sabre: false, chroniquesTurn: 0, tiersTurn: 0, tiersCount: 0,
+      daggersTurn: 0, daggersCount: 0, chasseTurn: 0, daggersNoInterceptTurn: 0, lockedTier: null, blocage: null,
       spire: RULES.startingSpire[order], turnsPlayed: 0, mulliganDone: false,
       deck: shuffled, hand: [], board: [], mana, discard: [], aside: [],
     };
@@ -298,6 +299,7 @@ function applyRaw(previous: GameState, action: Action): ActionResult {
       const owner = card.owner;
       const ref = { kind: 'ability' as const, player: owner, uid: action.uid, defId: card.defId, spire: state.players[owner].spire, ability: action.index };
       log(state, owner, 'play', `${defOf(state, action.uid).name} : ${ability.label}.`);
+      if (ability.cost?.mana) payMana(state, owner, ability.cost.mana);
       if (ability.cost?.counter) card.counters -= 1;
       if (ability.cost?.tap) card.exhausted = true;
       if (ability.cost?.sacrifice) destroyCard(state, action.uid, owner);

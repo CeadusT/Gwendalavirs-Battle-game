@@ -88,6 +88,12 @@ export interface PlayerState {
   chroniquesTurn: number;  // Chroniques : +2 mana la prochaine fois qu'un Dessin devient Éternel
   tiersTurn: number;       // tour du compteur d'effets « Spire X » réussis
   tiersCount: number;
+  daggersTurn: number;     // Dagues : tour du compteur de Dagues sacrifiées
+  daggersCount: number;    // Dagues déjà sacrifiées ce tour (1, 3, 5… blessures)
+  chasseTurn: number;      // Chasse silencieuse : piocher quand une Dague détruit un Personnage adverse
+  daggersNoInterceptTurn: number; // Course sur les toits : les Dagues ignorent Interception
+  lockedTier: { level: number; until: number } | null; // Griffe : ses effets « ➔ Spire X » ne marchent pas à ce niveau
+  blocage: { turn: number; defId: string } | null;     // Blocage précis : effet si ses 2 blessures sont prévenues
   spire: number;           // 0 à 6, monte de 1 au début de chaque tour (sauf le premier)
   turnsPlayed: number;     // nombre de tours commencés
   mulliganDone: boolean;
@@ -164,6 +170,8 @@ export interface GameState {
   pending: PendingIntercept | null;
   /** Effets en attente (déclencheurs) et effet en cours de résolution (question posée). */
   queue: EffectRef[];
+  /** Compteur des jetons créés (uids t1, t2…). */
+  tokenSeq?: number;
   resolving: Resolving | null;
   winner: PlayerIndex | null;
   players: [PlayerState, PlayerState];

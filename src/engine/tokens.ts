@@ -18,5 +18,9 @@ export function tokenDef(name: string): CardDef {
   return byName.get(norm(name)) ?? normalizeCard({ id: `token-${norm(name)}`, name, type: 'Jeton', subtype: 'Soldat', color: 'Marron', attack: 1, health: 1, showAttack: true, showHealth: true, showSpire: false, set: "D'un monde à l'autre", text: '' } as never);
 }
 
+const byId = new Map<string, CardDef>(set1.cards.map(raw => { const d = normalizeCard(raw as never); return [d.id, d]; }));
+/** Carte du set par son id (la Dague Objet des Marchombres). */
+export const setCardById = (id: string) => byId.get(id);
+
 /** Carte du set par son nom (pour « Invoquez un Ts'lich du Verrou »). */
 export const setCardByName = (name: string) => byName.get(norm(name));

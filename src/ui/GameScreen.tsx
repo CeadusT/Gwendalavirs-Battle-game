@@ -252,6 +252,7 @@ export function GameScreen({ initial, hotseat: localHotseat, onRematch, onQuit, 
       onBoard && card.exhausted ? 'Engagée : peut être attaquée.' : '',
       onBoard && isSummoningSick(state, uid) ? 'Vient d’arriver : ni attaque ni effet ce tour-ci.' : '',
       card.zone === 'mana' && card.flipped ? 'Ultime déjà joué : reste une carte de mana.' : '',
+      onBoard && card.counters > 0 ? `Compteurs : ${card.counters}.` : '',
       card.zone === 'hand' && costOf(state, uid) !== defOf(state, uid).spire ? `Coût actuel : ${costOf(state, uid)} mana.` : '',
       manualNote(defOf(state, uid)) ? `Effet à appliquer à la main : ${manualNote(defOf(state, uid))}` : '',
     ].filter(Boolean).join(' ');
@@ -455,8 +456,9 @@ export function GameScreen({ initial, hotseat: localHotseat, onRematch, onQuit, 
         <div className="spire" style={{ top: POS.spire[pos] }}>
           <h5>{mine ? 'Ta Spire' : 'Spire adverse'}</h5>
           {Array.from({ length: RULES.spireMax - RULES.spireMin + 1 }, (_, i) => i + RULES.spireMin).map(i => (
-            <div key={i} className={`spire-step${i < p.spire ? ' is-done' : ''}${i === p.spire ? ' is-now' : ''}${i === RULES.ultimateSpire ? ' is-ult' : ''}`}>
-              {i === RULES.ultimateSpire ? `${i} ✦` : i}
+            <div key={i} className={`spire-step${i < p.spire ? ' is-done' : ''}${i === p.spire ? ' is-now' : ''}${i === RULES.ultimateSpire ? ' is-ult' : ''}${p.lockedTier && p.lockedTier.until >= state.turn && p.lockedTier.level === i ? ' is-locked' : ''}`}
+              title={p.lockedTier && p.lockedTier.until >= state.turn && p.lockedTier.level === i ? 'Spire verrouillée : à ce niveau, les effets « ➔ Spire » de ce joueur ne marchent pas.' : undefined}>
+              {i === RULES.ultimateSpire ? `${i} ✦` : i}{p.lockedTier && p.lockedTier.until >= state.turn && p.lockedTier.level === i ? ' 🔒' : ''}
             </div>
           ))}
         </div>

@@ -16,7 +16,7 @@ const ZONES = ['deck', 'hand', 'board', 'mana', 'discard', 'aside'] as const;
 /* ---------- Branchements des effets de cartes ---------- */
 
 export interface GameEvent {
-  type: 'spireChanged' | 'died' | 'dealtDamage' | 'attacked' | 'played' | 'entered' | 'discarded' | 'killed' | 'targetedMana';
+  type: 'spireChanged' | 'died' | 'dealtDamage' | 'attacked' | 'played' | 'entered' | 'discarded' | 'killed' | 'targetedMana' | 'touchedSpire' | 'prevented';
   player: PlayerIndex;      // joueur concerné (qui change de Spire, propriétaire de la carte…)
   uid?: string;
   defId?: string;
@@ -260,6 +260,11 @@ export function dealDamage(state: GameState, target: Target, amount: number, opt
     const prevented = Math.min(op.prevent, value);
     op.prevent -= prevented;
     value -= prevented;
+    // Blocage précis : ses 2 blessures sont toutes prévenues → son effet de Spire impaire.
+    if (op.prevent === 0 && op.blocage && op.blocage.turn === state.turn) {
+      state.queue.push({ kind: 'trigger', player: owner, uid: null, defId: op.blocage.defId, spire: op.spire, event: 'prevented', data: { event: { type: 'prevented', player: owner } } });
+      op.blocage = null;
+    }
     log(state, owner, 'info', `${prevented} blessure${prevented > 1 ? 's' : ''} prévenue${prevented > 1 ? 's' : ''}.`);
   }
   const reason = opts.reason ?? 'Blessures';
@@ -359,7 +364,6 @@ export function gainTempMana(state: GameState, player: PlayerIndex, amount: numb
 
 /* ---------- Jetons ---------- */
 
-let tokenCounter = 0;
 /** Crée un jeton (ou une copie) sur le terrain d'un joueur ; renvoie son uid, ou null si le terrain est plein. */
 export function createToken(state: GameState, player: PlayerIndex, def: CardDef, keywords: string[] = []): string | null {
   const p = state.players[player];
@@ -369,8 +373,9 @@ export function createToken(state: GameState, player: PlayerIndex, def: CardDef,
   }
   const defId = `p${player}:token:${def.id}`;
   state.defs[defId] = def;
+  // Numéro tiré de l'état (pas d'une variable globale) : un effet rejoué recrée les mêmes jetons.
   let uid: string;
-  do uid = `t${++tokenCounter}`; while (state.cards[uid]);
+  do uid = `t${state.tokenSeq = (state.tokenSeq ?? 0) + 1}`; while (state.cards[uid]);
   state.cards[uid] = { ...newCardInstance(uid, defId, player, 'board'), token: true };
   enterBoard(state, state.cards[uid], keywords, false, false);
   log(state, player, 'play', `${p.name} crée ${def.name}.`);

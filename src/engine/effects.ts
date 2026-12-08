@@ -66,11 +66,16 @@ export class Ctx {
   get def(): CardDef | null { return this.ref.defId ? this.s.defs[this.ref.defId] ?? null : null; }
   get name() { return this.def?.name ?? 'Effet'; }
   get event(): GameEvent | undefined { return this.ref.data?.event as GameEvent | undefined; }
-  get even() { return this.spire % 2 === 0; }
-  get odd() { return this.spire % 2 === 1; }
-  get low() { return this.spire <= 2; }
-  get high() { return this.spire >= 3; }
-  at(n: number) { return this.spire === n; }
+  /** Griffe dans l'Imagination : à un niveau verrouillé, les effets « ➔ Spire X » ne marchent pas. */
+  get tiersOn() {
+    const lock = this.s.players[this.me].lockedTier;
+    return !lock || lock.until < this.s.turn || lock.level !== this.spire;
+  }
+  get even() { return this.tiersOn && this.spire % 2 === 0; }
+  get odd() { return this.tiersOn && this.spire % 2 === 1; }
+  get low() { return this.tiersOn && this.spire <= 2; }
+  get high() { return this.tiersOn && this.spire >= 3; }
+  at(n: number) { return this.tiersOn && this.spire === n; }
   /** La source est un Dessin (pour Hiatus, Inciblable et l'Interception). */
   get fromDrawing() { return !!this.def && categoryOf(this.def) === 'drawing' && this.ref.kind !== 'ability'; }
   get enemyHero(): Target { return { kind: 'hero', player: this.opp }; }
@@ -173,10 +178,10 @@ export class Ctx {
   /* --- Blessures --- */
 
   /** Inflige des blessures ; un Dessin qui vise le Héros adverse peut être intercepté. */
-  hit(target: Target | null, amount: number): number {
+  hit(target: Target | null, amount: number, noIntercept = false): number {
     if (!target || amount <= 0) return 0;
     let t = target;
-    if (t.kind === 'hero' && t.player === this.opp && this.fromDrawing) {
+    if (t.kind === 'hero' && t.player === this.opp && this.fromDrawing && !noIntercept) {
       const interceptors = this.board(this.opp).filter(u => hasKeyword(this.s, u, 'Interception') && !this.s.cards[u].exhausted && isAlly(this.s, u));
       if (interceptors.length) {
         const labels = [...interceptors.map(u => `Intercepter avec ${this.cardName(u)}`), 'Laisser passer'];
@@ -272,8 +277,10 @@ export class Ctx {
     return out;
   }
   copyToken(def: CardDef) { return createToken(this.s, this.me, { ...def, id: `${def.id}-copie` }, cardKeywords(def, this.s.players[this.me].spire)); }
-  spireBy(delta: number, player: PlayerIndex = this.me) { return changeSpire(this.s, player, delta, this.name); }
-  spireTo(value: number, player: PlayerIndex = this.me) { return setSpire(this.s, player, value, this.name); }
+  spireBy(delta: number, player: PlayerIndex = this.me) { if (player === this.opp) this.touchedSpire(); return changeSpire(this.s, player, delta, this.name); }
+  spireTo(value: number, player: PlayerIndex = this.me) { if (player === this.opp) this.touchedSpire(); return setSpire(this.s, player, value, this.name); }
+  /** Un effet touche à la Spire adverse (la fait bouger ou la verrouille) : Héros Ts'lich. */
+  touchedSpire() { hooks.onEvent(this.s, { type: 'touchedSpire', player: this.opp, byPlayer: this.me }); }
   /** « Montez ou descendez d'une Spire » : le joueur choisit. */
   upOrDown(player: PlayerIndex = this.me) {
     const sp = this.s.players[player].spire;
@@ -324,7 +331,8 @@ function runRef(state: GameState, ref: EffectRef, answers: Answer[]): { state: G
 /** Résout la file d'effets jusqu'à la prochaine question (ou jusqu'à ce qu'elle soit vide). */
 export function drive(state: GameState): GameState {
   let s = state;
-  while (s.phase !== 'over' && !s.resolving && s.queue.length) {
+  // Une interception en attente passe d'abord : les déclencheurs attendent la fin du combat.
+  while (s.phase !== 'over' && !s.resolving && !s.pending && s.queue.length) {
     const [ref, ...rest] = s.queue;
     const base: GameState = { ...s, queue: rest };
     const result = runRef(base, ref, []);
@@ -460,6 +468,7 @@ export function abilityReason(state: GameState, uid: string, index: number): str
   if (cost.tap && card.exhausted) return 'Cette carte est déjà engagée.';
   if ((cost.tap || cost.sacrifice) && card.zone === 'board' && isAlly(state, uid) && state.cards[uid].enteredOnTurn === state.turn && !hasKeyword(state, uid, 'Fonceur')) return 'Il vient d’arriver : il pourra utiliser son effet au prochain tour.';
   if (cost.counter && card.counters <= 0) return 'Plus de compteur.';
+  if (cost.mana && manaAvailable(state, card.owner) < cost.mana) return `Il faut ${cost.mana} mana.`;
   return ability.condition?.(state, uid) ?? null;
 }
 
