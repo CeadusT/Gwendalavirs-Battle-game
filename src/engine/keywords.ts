@@ -11,15 +11,13 @@
 import type { CardDef } from './types';
 
 export const KEYWORDS = [
-  'Fonceur', 'Provocation', 'Défenseur', 'Riposte', 'Vigueur', 'Robuste', 'Portée', 'Immunité au combat', 'Éternel',
+  'Fonceur', 'Interception', 'Vigueur', 'Robuste', 'Portée', 'Immunité au combat', 'Éternel',
 ] as const;
 export type Keyword = (typeof KEYWORDS)[number];
 
 export const KEYWORD_HELP: Record<Keyword, string> = {
-  Fonceur: 'Peut attaquer dès son arrivée en jeu.',
-  Provocation: 'Tant qu’elle est redressée, l’adversaire doit l’attaquer en premier.',
-  Défenseur: 'Ne peut pas attaquer, mais peut répliquer.',
-  Riposte: 'Réplique même quand elle est engagée.',
+  Fonceur: 'Peut attaquer et utiliser son effet dès son arrivée en jeu.',
+  Interception: 'Quand le Héros allié est visé, peut s’engager pour prendre l’attaque à sa place.',
   Vigueur: 'Se redresse à la fin de votre tour.',
   Robuste: 'Chaque blessure subie est réduite de 1.',
   Portée: 'La cible ne peut pas répliquer.',
@@ -43,7 +41,7 @@ export function plainText(html: string): string {
 
 /* Rappels de règles à ignorer (« Fonceur : Peut attaquer… ») pour ne pas confondre
    la définition d'un mot-clé avec le mot-clé lui-même. */
-const REMINDER = /(Fonceur|Vigueur|Robuste|Portée|Esquisse|Saboter|Brûlure de Spire)\s*[:—]\s*[^.\n]*\.?/g;
+const REMINDER = /(Fonceur|Interception|Vigueur|Robuste|Portée|Esquisse|Saboter|Brûlure de Spire)\s*[:—]\s*[^.\n]*\.?/g;
 
 interface Section { test: (spire: number, cost: number, fromImagination: boolean) => boolean; text: string; perfect: boolean }
 
@@ -105,13 +103,8 @@ export const arrivesExhausted = (def: CardDef) => /Arrive engagée?/i.test(plain
 export const isWeapon = (def: CardDef) => /Equipement Héroïque|Équipement Héroïque/i.test(def.subtype);
 export const grantsHeroReach = (def: CardDef) => isWeapon(def) && /Portée/.test(plainText(def.text));
 
-/** États déclenchés par un Dessin lancé. */
-export function statusEffects(raw: string) {
-  // Le texte entre guillemets décrit un effet donné à une autre carte : on l'ignore.
-  const text = raw.replace(/"[^"]*"|«[^»]*»|“[^”]*”/g, ' ');
-  return {
-    surchauffe: /(^|[^\p{L}])Surchauffe/u.test(text) && !/Annule les effets de surchauffe/i.test(text),
-    brulure: /Brûlure(?! de Spire)/.test(text),
-    brulureSpire: /appliquez(?: lui)? Brûlure de Spire/i.test(text),
-  };
-}
+/** Carte rapide : jouable pendant le tour adverse (Instantané, Rapide ou Réaction). */
+export const isQuick = (def: CardDef) => def.reaction !== null && def.reaction !== undefined || /Instantan|\bRapide\b/i.test(plainText(def.text));
+
+/** Légendaire : rareté Légendaire ou « légendaire » dans le Type (sauf Héros). Ce sont les cartes de mana. */
+export const isLegendDef = (def: CardDef) => def.type !== 'Héros' && (def.rarity === 'Légendaire' || /légendaire/i.test(def.type));

@@ -6,7 +6,7 @@ import type { CardDef } from '../engine/types';
 export const COLORS: Record<string, { element: string; hex: string; icon: string }> = {
   Rouge: { element: 'Feu', hex: '#b5452f', icon: 'M12 3c.5 3.5-3.5 5-3.5 9a3.5 3.5 0 0 0 7 0c0-1.6-.8-2.8-1.5-3.6 2.2.7 4 2.9 4 5.6a6 6 0 0 1-12 0c0-5.2 5.4-6.8 6-11Z' },
   Bleu: { element: 'Eau', hex: '#2f6f9f', icon: 'M12 3s-6 6.8-6 11a6 6 0 0 0 12 0c0-4.2-6-11-6-11Z' },
-  Vert: { element: 'Plante', hex: '#4f8a5b', icon: 'M20 4C11 4 6 8 5 17c7 1 12-3 15-13ZM5 19c3-5 7-8 12-11' },
+  Vert: { element: 'Vent', hex: '#4f8a5b', icon: 'M3 8h10a3 3 0 1 0-3-3M3 12h15a3 3 0 1 1-3 3M3 16h7' },
   Violet: { element: 'Ombre', hex: '#6a4c93', icon: 'M19.5 14.5A8 8 0 1 1 9.5 4.5a6.5 6.5 0 0 0 10 10Z' },
   Marron: { element: 'Terre', hex: '#8a6240', icon: 'M3 19 9 9l4 6 2-3 6 7H3Z' },
   Jaune: { element: 'Foudre', hex: '#c9a227', icon: 'M13 2 5 14h6l-1 8 8-12h-6l1-8Z' },
@@ -30,6 +30,9 @@ export function cardPalette(c: CardDef) {
     el,
     light: mixColor(el, '#ffffff', 0.5),
     tint: mixColor(el, PARCHMENT, 0.8),
+    // Fond du texte de règles, teinté de l'élément.
+    textTop: mixColor(el, '#f6efe0', 0.84),
+    textBottom: mixColor(el, '#eadfc6', 0.76),
     skyTop: mixColor(el, '#06070c', 0.62),
     skyBottom: mixColor(el, '#f3e3c0', 0.38),
     sun: mixColor(el, '#fff3d6', 0.68),
@@ -42,6 +45,51 @@ export function cardPalette(c: CardDef) {
     inkMid: mixColor(el, '#141218', 0.5),
     inkLight: mixColor(el, '#1a171d', 0.3),
   };
+}
+
+/* Catégorie (logo devant le Type), légendaire et Réaction — mêmes règles que le deckbuilder. */
+export function cardFamily(c: CardDef): '' | 'drawing' | 'ally' | 'item' {
+  if (/dessin/i.test(c.type)) return 'drawing';
+  if (/objet/i.test(c.type)) return 'item';
+  if (/personnage|alli|jeton/i.test(c.type)) return 'ally';
+  return '';
+}
+
+export const isLegendCard = (c: CardDef) => c.type !== 'Héros' && (c.rarity === 'Légendaire' || /légendaire/i.test(c.type));
+
+/** 'legend' (toute carte légendaire), 'drawing' (autre Dessin) ou ''. */
+export function cardKind(c: CardDef): '' | 'drawing' | 'legend' {
+  if (isLegendCard(c)) return 'legend';
+  return cardFamily(c) === 'drawing' ? 'drawing' : '';
+}
+
+export const FAMILY_ICONS: Record<string, { icon: string; title: string }> = {
+  drawing: { icon: 'M20 4c-7 0-12 4-14 11l-1 5 4-2c7-2 11-7 11-14ZM5 20l7-7', title: 'Dessin' },
+  ally: { icon: 'M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8ZM4 21a8 8 0 0 1 16 0', title: 'Allié' },
+  item: { icon: 'M4 11h16v9H4zM4 11a8 6 0 0 1 16 0M4 15h16M11 14h2v3h-2z', title: 'Objet' },
+};
+
+const REACTION_ICONS = {
+  attack: 'M14.5 17.5 3 6V3h3l11.5 11.5M13 19l6-6M16 16l4 4M19 21l2-2',
+  burst: 'M12 3l1.8 5.2L19 7l-3 4.5L21 14l-5.4.6L16 20l-4-3.4L8 20l.4-5.4L3 14l5-2.5L5 7l5.2 1.2Z',
+  heart: 'M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10Z',
+  shield: 'M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6l7-3Z',
+  eye: 'M2 12s3.6-6 10-6 10 6 10 6-3.6 6-10 6S2 12 2 12ZM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z',
+};
+const REACTIONS: Record<string, { icon: string; sign: string; text: (v: number) => string }> = {
+  Rouge: { icon: REACTION_ICONS.attack, sign: '+', text: v => `+${v} ATK` },
+  Vert: { icon: REACTION_ICONS.attack, sign: '−', text: v => `−${v} ATK` },
+  Jaune: { icon: REACTION_ICONS.burst, sign: '', text: v => `Inflige ${v} blessure${v > 1 ? 's' : ''}` },
+  Violet: { icon: REACTION_ICONS.eye, sign: '', text: v => (v > 1 ? `Regarde les ${v} premières cartes du deck adverse et applique l'effet de réaction de l'une d'elles` : 'Regarde la première carte du deck adverse et applique son effet de réaction') },
+  Bleu: { icon: REACTION_ICONS.heart, sign: '+', text: v => `Soigne ${v}` },
+  Marron: { icon: REACTION_ICONS.shield, sign: '', text: v => `Protège ${v} blessure${v > 1 ? 's' : ''}` },
+};
+
+/** Réaction de la carte ({ icon, value, text }) ou null. */
+export function cardReaction(c: CardDef) {
+  const r = REACTIONS[c.color];
+  if (!r || c.reaction === null || c.reaction === undefined || c.type === 'Héros') return null;
+  return { icon: r.icon, value: `${r.sign}${c.reaction}`, text: r.text(c.reaction) };
 }
 
 export const PLACEHOLDER_HILLS = [

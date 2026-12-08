@@ -34,6 +34,7 @@ export function normalizeCard(raw: Partial<CardDef> & Record<string, unknown>): 
     showSpire: raw.showSpire === undefined ? !AUTO_HIDE_SPIRE_TYPES.has(type) : raw.showSpire !== false,
     fullArt: raw.fullArt === true,
     unique: raw.unique === true || /\bUnique\b/i.test(String(raw.subtype ?? '')),
+    reaction: raw.reaction === null || raw.reaction === undefined || (raw.reaction as unknown) === '' ? null : Math.max(0, Math.round(num(raw.reaction))),
     image: typeof raw.image === 'string' && raw.image ? raw.image : undefined,
   };
 }

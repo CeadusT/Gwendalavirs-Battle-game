@@ -17,20 +17,26 @@
   border-radius: calc(var(--size)*.0476);
   overflow: hidden;
   user-select: none;
+  cursor: grab;
   background: #15110c;
   box-shadow: 0 .4em 1.2em rgba(0,0,0,.45);
   transition: transform .1s,box-shadow .1s;
 }
 
 .card:hover {
+  transform: translateY(-1px);
   box-shadow: 0 .5em 1.5em rgba(0,0,0,.6),0 0 0 1px rgba(232,212,156,.35);
+}
+
+.card:active {
+  cursor: grabbing;
 }
 
 .gw {
   position: relative;
   height: 100%;
   box-sizing: border-box;
-  padding: .4375em;
+  padding: .4375em .4375em 1.15em;
   background: #15110c;
   color: #241c13;
   font-family: 'Alegreya',Georgia,serif;
@@ -48,7 +54,7 @@
   flex-direction: column;
   overflow: hidden;
   border-radius: .625em;
-  border: 1px solid #c9a45c;
+  border: .125em solid var(--el);
   background: #efe6d2;
 }
 
@@ -86,7 +92,7 @@
   top: 0;
   height: 3.625em;
   box-sizing: border-box;
-  padding: 0 .5625em;
+  padding: 0 .5625em 0 .35em;
   display: flex;
   align-items: center;
   gap: .5em;
@@ -95,21 +101,24 @@
 }
 
 .gw-cost {
-  /* font-size 1.125em : les dimensions ci-dessous sont relatives à cette taille. */
-  flex: 0 0 2em;
-  width: 2em;
-  height: 2em;
+  /* Gemme de coût (façon Riftbound) : fond sombre cerclé de l'élément, chiffre blanc lisible
+     sur toutes les couleurs. font-size 1.6em : les dimensions ci-dessous en dépendent. */
+  flex: 0 0 1.85em;
+  width: 1.85em;
+  height: 1.85em;
   box-sizing: border-box;
   border-radius: 50%;
-  border: .111em solid #c9a45c;
-  background: radial-gradient(circle at 35% 30%,#3a3127,#120f0b 75%);
+  border: .14em solid var(--el);
+  background: radial-gradient(circle at 40% 35%,#2a2219,#0b0805 75%);
+  box-shadow: 0 0 0 .04em #f3dc9a,0 .08em .3em rgba(0,0,0,.7);
   display: flex;
   align-items: center;
   justify-content: center;
   font-family: 'Cinzel',Georgia,serif;
   font-weight: 700;
-  font-size: 1.125em;
-  color: #f3e6c4;
+  font-size: 1.6em;
+  color: #fff;
+  text-shadow: 0 .04em .1em #000;
   line-height: 1;
 }
 
@@ -131,9 +140,10 @@
 }
 
 .gw-el {
-  flex: 0 0 2.125em;
-  width: 2.125em;
-  height: 2.125em;
+  /* Même taille que la gemme de coût (2,96 em). */
+  flex: 0 0 2.96em;
+  width: 2.96em;
+  height: 2.96em;
   box-sizing: border-box;
   border-radius: 50%;
   border: .125em solid #e9d9a8;
@@ -143,9 +153,45 @@
   justify-content: center;
 }
 
+.gw-react {
+  flex: 0 0 2.96em;
+  width: 2.96em;
+  height: 2.96em;
+  flex-direction: column;
+  background: radial-gradient(circle at 35% 30%,var(--el-light),var(--el) 70%);
+  box-shadow: 0 .1em .3em rgba(0,0,0,.55);
+}
+
+.gw-react b {
+  font-family: 'Cinzel',Georgia,serif;
+  font-weight: 700;
+  font-size: 1.15em;
+  line-height: 1;
+  color: #fffaf0;
+  text-shadow: 0 1px 2px rgba(0,0,0,.6);
+}
+
+.gw-el.gw-react svg {
+  width: 1.15em;
+  height: 1.15em;
+  margin-bottom: .05em;
+  stroke-width: 2.2;
+}
+
+.gw--full .gw-el.gw-react {
+  border: .11em solid #e9d9a8;
+  background: radial-gradient(circle at 35% 30%,var(--el-light),var(--el) 70%);
+}
+
+.gw--full .gw-el.gw-react svg {
+  width: 1.15em;
+  height: 1.15em;
+  stroke: #fffaf0;
+}
+
 .gw-el svg {
-  width: 1.125em;
-  height: 1.125em;
+  width: 1.5em;
+  height: 1.5em;
   fill: none;
   stroke: #fffaf0;
   stroke-width: 1.8;
@@ -174,7 +220,7 @@
   border-bottom: 1px solid #b89a5e;
   font-family: 'Alegreya Sans SC','Alegreya',sans-serif;
   letter-spacing: .08em;
-  color: #2a2117;
+  color: #160f07;
   white-space: nowrap;
   overflow: hidden;
 }
@@ -209,7 +255,7 @@
   padding: .625em .94em .375em;
   line-height: 1.36;
   color: #241c13;
-  background: linear-gradient(180deg,#f2eadb,#e8ddc5);
+  background: linear-gradient(180deg,var(--el-text-top,#f2eadb),var(--el-text-bottom,#e8ddc5));
   overflow: hidden;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
@@ -222,52 +268,75 @@
 
 /* Pied de carte : set à gauche · médaillon ATK | PV à droite */
 .gw-foot {
-  flex: 0 0 2em;
-  box-sizing: border-box;
-  padding: 0 .5em .25em;
-  display: grid;
-  grid-template-columns: minmax(0,1fr) auto;
-  column-gap: .5em;
-  align-items: center;
-  background: #e8ddc5;
+  /* Plus de bandeau : le texte va jusqu'en bas et contourne les médaillons ATK / PV. */
+  flex: 0 0 0;
 }
 
+/* Réserve le coin bas droit du texte pour les médaillons (1 em de carte = --size × 0,0508). */
+.gw--normal.gw--stats-1 .gw-text::before,
+.gw--normal.gw--stats-2 .gw-text::before {
+  --card-em: calc(var(--size,315px) * .050794);
+  content: "";
+  float: right;
+  width: calc(var(--card-em) * 3.7);
+  height: 100%;
+  margin-right: calc(var(--card-em) * -.94);
+  shape-outside: polygon(100% 0,100% calc(100% - var(--card-em) * 3.5),0 calc(100% - var(--card-em) * 3.5),0 100%,100% 100%);
+}
+
+.gw--normal.gw--stats-2 .gw-text::before {
+  width: calc(var(--card-em) * 6.85);
+}
+
+/* ATK et PV : gros médaillons séparés aux coins du bas (ATK à gauche, PV à droite). */
 .gw-stats {
-  /* font-size .8125em : hauteur ≈ 24 px sur une carte de 315 px. */
-  height: 1.846em;
-  box-sizing: border-box;
-  padding: 0 .7em;
-  border-radius: .923em;
-  border: .11em solid #c9a45c;
-  background: #1a1610;
-  color: #f6ecd2;
+  /* ATK puis PV, côte à côte en bas à droite. */
+  position: absolute;
+  z-index: 3;
+  right: .3em;
+  bottom: .3em;
   display: flex;
-  align-items: center;
-  gap: .55em;
-  font-family: 'Cinzel',Georgia,serif;
-  font-weight: 700;
-  font-size: .8125em;
-  line-height: 1;
-}
-
-.gw-stat {
-  display: flex;
-  align-items: center;
   gap: .25em;
 }
 
+.gw-stat {
+  /* font-size 1.45em : chiffre ≈ 23 px sur une carte de 315 px. */
+  width: 2em;
+  height: 2em;
+  box-sizing: border-box;
+  border-radius: 50%;
+  border: .1em solid #f3dc9a;
+  box-shadow: 0 .07em .25em rgba(0,0,0,.65);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  font-family: 'Cinzel',Georgia,serif;
+  font-weight: 700;
+  font-size: 1.45em;
+  line-height: 1;
+  color: #fff;
+  text-shadow: 0 .05em .12em #000;
+}
+
+.gw-stat--attack {
+  background: radial-gradient(circle at 40% 35%,#4a3a28,#140f09 75%);
+}
+
+.gw-stat--health {
+  background: radial-gradient(circle at 40% 35%,#c9473c,#5e1712 75%);
+}
+
 .gw-statSep {
-  width: 1px;
-  align-self: stretch;
-  margin: .35em 0;
-  background: rgba(232,212,156,.45);
+  display: none;
 }
 
 .gw-statIcon {
-  width: 1em;
-  height: 1em;
+  width: .5em;
+  height: .5em;
+  margin-bottom: -.05em;
   fill: none;
-  stroke: #e8d49c;
+  stroke: #f3dc9a;
   stroke-width: 2;
   stroke-linecap: round;
   stroke-linejoin: round;
@@ -279,15 +348,43 @@
 }
 
 .gw-set {
-  padding-left: .4em;
-  text-align: left;
+  /* Dans le contour noir, sous le cadre intérieur (em du set : 1 em = 9 px). */
+  position: absolute;
+  left: 3.5em;
+  right: 3.5em;
+  bottom: .52em;
+  text-align: center;
   font-family: 'Alegreya Sans SC','Alegreya',sans-serif;
   font-size: .5625em;
   letter-spacing: .06em;
-  color: #6d5d45;
+  line-height: 1;
+  color: rgba(232,212,156,.75);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* Nombre d'exemplaires dans le deck (bibliothèque) */
+.libraryDeckCount {
+  /* font-size .8125em : positions converties pour rester alignées sur la carte. */
+  position: absolute;
+  z-index: 3;
+  right: .92em;
+  top: 17.1em;
+  min-width: 2.7em;
+  height: 1.66em;
+  padding: 0 .55em;
+  box-sizing: border-box;
+  border-radius: .86em;
+  border: 1px solid #c9a45c;
+  background: rgba(13,11,8,.82);
+  color: #f3e6c4;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: 'Cinzel',Georgia,serif;
+  font-weight: 700;
+  font-size: .8125em;
 }
 
 /* ---------- Full art : l'illustration couvre toute la carte ---------- */
@@ -309,7 +406,7 @@
   inset: .4375em;
   z-index: 4;
   border-radius: .625em;
-  border: 1px solid rgba(232,212,156,.35);
+  border: .125em solid var(--el);
   pointer-events: none;
 }
 
@@ -342,12 +439,6 @@
   background: none;
 }
 
-.gw--full .gw-cost {
-  border-width: .083em;
-  border-color: #e8d49c;
-  background: rgba(10,9,7,.6);
-}
-
 .gw--full .gw-name {
   text-align: left;
   color: #fbf3df;
@@ -361,8 +452,8 @@
 }
 
 .gw--full .gw-el svg {
-  width: 1.375em;
-  height: 1.375em;
+  width: 1.75em;
+  height: 1.75em;
   stroke: var(--el-light);
   filter: drop-shadow(0 1px 3px rgba(0,0,0,.9));
 }
@@ -433,29 +524,51 @@
   background: none;
 }
 
+/* Full art : le pied est positionné, les médaillons se calent dans son coin droit. */
 .gw--full .gw-stats {
-  border-width: 1px;
-  border-color: rgba(232,212,156,.8);
-  background: rgba(10,9,7,.55);
-  color: #fbf3df;
+  right: -.2em;
+  bottom: -.15em;
+}
+
+.gw--full .gw-set {
+  z-index: 5;
+  left: 2.2em;
+  right: 14em;
+  bottom: 2.1em;
+  text-align: left;
+}
+
+/* Sur les contours clairs (légendaire irisé, Héros doré), le set s'écrit en sombre. */
+.gw--legend:not(.gw--full) .gw-set {
+  color: #4a3a5e;
+}
+
+.gw--hero:not(.gw--full) .gw-set {
+  color: #4a3510;
 }
 
 .gw--full .gw-set {
   color: rgba(241,232,212,.6);
 }
 
+.gw--full .libraryDeckCount {
+  top: 4.43em;
+}
+
 /* ---------- Dessins : coût en losange et bandeau de type à l'encre de l'élément ---------- */
 
 .gw--drawing .gw-cost {
   border-radius: .25em;
-  border-color: var(--el-light);
-  background: radial-gradient(circle at 35% 30%,var(--ink-mid),var(--ink-dark) 75%);
-  transform: rotate(45deg) scale(.9);
+  transform: rotate(45deg) scale(.8);
+}
+
+.gw-cost > span {
+  display: block;
+  transform: translateY(.055em);
 }
 
 .gw--drawing .gw-cost > span {
-  display: block;
-  transform: rotate(-45deg);
+  transform: rotate(-45deg) translateY(.055em);
 }
 
 .gw--drawing .gw-type {
@@ -478,11 +591,6 @@
   stroke-width: 1.8;
   stroke-linecap: round;
   stroke-linejoin: round;
-}
-
-.gw--drawing.gw--full .gw-cost {
-  border-color: var(--el-light);
-  background: rgba(14,12,10,.6);
 }
 
 .gw--drawing.gw--full .gw-type {

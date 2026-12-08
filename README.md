@@ -3,33 +3,30 @@
 Application à installer (Windows, macOS, Linux) pour jouer à **Gwendalavir’s Battle**, le TCG.
 Les decks se construisent dans le [deckbuilder](https://ceadust.github.io/Gwendalavirs-Battle/), puis s’importent ici.
 
-Version actuelle : **0.2**.
+Version actuelle : **0.5**.
 - Partie locale à deux joueurs sur le même ordinateur.
-- Règles de base du jeu ; les effets des cartes s’appliquent encore à la main (clic droit).
+- Nouveau plateau façon Hearthstone et nouvelles règles (mana légendaire, Spire qui monte seule, Interception).
+- Les effets des cartes s’appliquent encore à la main (clic droit).
 
 ## Ce qui marche déjà
 
-- **Menu** :
-  - nom des joueurs ;
-  - choix d’un deck (2 decks de démonstration fournis) ;
-  - import de decks exportés par le deckbuilder (*Exporter → Logiciel de jeu (.json)*). Ils restent enregistrés d’une partie à l’autre.
-- **Plateau** :
-  - Héros et PV, échelle de spire (0 à 6), deck, défausse ;
-  - Zone Imagination, main, terrain de chaque joueur ;
-  - journal de la partie ;
-  - grande carte au survol.
-- **Jouer une carte** : la glisser sur son terrain (ou cliquer dessus). Si elle coûte de la Volonté, elle est posée face cachée, puis on clique les cartes de la main à défausser pour payer ; elle n’est révélée qu’une fois payée.
-- **Dessin** : le glisser sur le terrain pour le lancer, ou dans la Zone Imagination pour faire monter ou descendre la spire d’un cran.
-- **Attaquer** : glisser un de ses Alliés sur une cible (ou cliquer l’Allié puis la cible) (Allié adverse ou Héros adverse). Le défenseur choisit de répliquer ou non.
-- **Ultimate** : bouton près de l’échelle de spire, actif à la spire 6 (la spire redescend ensuite à 0).
-- **Bac à sable (clic droit)** sert à appliquer à la main les effets pas encore programmés :
-  - dégâts, soins, ATK / PV ;
-  - spire, Volonté générée ;
-  - pioche ;
-  - déplacer une carte ;
-  - abandonner.
-- **Annuler** la dernière action (bouton ou Ctrl+Z).
-- **Écran « passe l’ordinateur »** entre les tours, pour ne pas voir la main de l’autre.
+- **Menu** : nom des joueurs, choix d’un deck (2 decks de démonstration), import des decks exportés par le deckbuilder (*Exporter → Logiciel de jeu (.json)*), gardés d’une partie à l’autre.
+- **Plateau** (scène 1920 × 1080 mise à l’échelle de la fenêtre) :
+  - Spires des deux joueurs en jauges verticales à gauche ;
+  - une ligne de 6 emplacements par joueur ;
+  - Héros au centre de son camp (PV, boucliers, ATK, rond du pouvoir) ;
+  - les 3 légendaires (la mana) à droite du Héros ;
+  - main en éventail en bas, main adverse face cachée en haut ;
+  - deck et défausse à droite, bouton « Fin du tour ».
+- **Survol** : toute carte visible s’agrandit pour être lue en entier.
+- **Mulligan** : jusqu’à 3 cartes au début de la partie.
+- **Jouer une carte** : la glisser sur son terrain ou cliquer dessus ; son coût engage automatiquement des cartes de mana.
+- **Attaquer** : glisser un Personnage (ou son Héros) sur une cible, ou cliquer l’attaquant puis la cible. Les cibles possibles s’allument.
+- **Interception** : quand ton Héros est attaqué, une fenêtre te propose les cartes qui peuvent intercepter.
+- **Réaction adverse** : le bouton passe la main à l’autre joueur pour qu’il joue une carte rapide avec sa mana restante.
+- **Ultime** : clic sur une légendaire en Spire 6 → « Jouer l’Ultime ».
+- **Bac à sable (clic droit)** pour appliquer à la main les effets pas encore programmés : blessures, soins, ATK / PV, mots-clés, boucliers, Spire, pioche, déplacer une carte, engager / redresser, abandonner.
+- **Annuler** la dernière action (bouton ou Ctrl+Z) et **écran « passe l’ordinateur »** pour ne pas voir la main de l’autre.
 
 ## Règles
 
@@ -38,25 +35,22 @@ Toutes les valeurs sont dans [`src/engine/rules.ts`](src/engine/rules.ts) : modi
 | Règle | Fonctionnement |
 |---|---|
 | Victoire | Faire tomber les PV du Héros adverse à 0 |
-| Main | 5 cartes au départ. En fin de tour, on défausse toute sa main et on pioche 5 cartes |
-| Début du tour | Toutes ses cartes se redressent |
-| Volonté | Coût d’une carte : 1 Volonté = 1 autre carte de la main défaussée. La Volonté générée par des effets se dépense en premier |
-| Spire | Échelle de 0 à 6 (Basses Spires 0-2, Hautes Spires 3-6). Poser un Dessin en Zone Imagination : +1 ou −1 au choix. « Spire X — » = bonus seulement exactement à la spire X |
-| Zone Imagination | Visible. Une carte posée ne peut être jouée qu’à partir du tour suivant. En fin de tour, 2 cartes maximum (on choisit lesquelles garder) |
-| Dessins | Lancés : effet, puis défausse. Le journal rappelle la spire au moment du lancement (bonus de spire parfaite) |
-| Alliés | 3 maximum. Ne peuvent pas attaquer le tour où ils arrivent. Une attaque les incline. Un Allié incliné ne peut pas répliquer |
-| Objets | 3 maximum. Ne combattent pas et ne peuvent pas être attaqués |
-| Types de cartes | Allié / Personnage / Jeton = Allié ; Objet / Objet légendaire = Objet ; tous les Dessins = Dessin. Réglable dans `src/engine/rules.ts` (`TYPE_CATEGORY`) |
-| Unique | Une carte « unique » (case du Card Studio, ou « Unique » dans le Sous-type) ne peut pas être deux fois sur le terrain du même joueur |
-| Ultimate | Jouable à la spire 6, puis la spire redescend à 0 |
-| Héros | Attaque dès qu’il a de l’ATK (armes « Equipement Héroïque » + bonus du tour). Une arme perd 1 durabilité (PV) par attaque et se brise à 0. Attaquer ou utiliser {T} engage le Héros |
-| Boucliers | 1 bouclier absorbe 1 blessure faite au Héros ; ils restent d’un tour à l’autre |
-| Dessins Éternels | Restent sur le terrain (= Monde réel). Avec des ATK/PV, ils comptent comme Alliés |
-| Mots-clés | Fonceur, Provocation, Défenseur, Riposte, Vigueur, Robuste, Portée, Immunité au combat : lus sur la carte à la spire où elle est jouée, et appliqués automatiquement |
-| Surchauffe | Pas de Dessin Feu (Rouge) à son prochain tour |
-| Brûlure | L’adversaire ne peut pas se soigner à son prochain tour |
-| Brûlure de Spire | Chaque carte jouée depuis l’Imagination inflige 1 blessure à son joueur |
-| Dessins légendaires | Ne se lancent qu’à la spire 6, puis la spire redescend à 0 |
+| Début de partie | Premier joueur : 3 cartes, Spire 0. Second : 5 cartes, Spire 1 |
+| Mulligan | Jusqu’à 3 cartes mises de côté, on en repioche autant, puis elles sont remélangées dans le deck |
+| Début du tour | Tout se redresse (cartes, Héros, mana). À partir de son 2e tour : la Spire monte de 1 et on pioche 2 cartes |
+| Main | 6 cartes maximum en fin de tour (on choisit les cartes à défausser) |
+| Mana | Les 3 légendaires du deck : 3 mana par tour. La mana non utilisée sert aux cartes rapides pendant le tour adverse, sinon elle est perdue. Un deck avec moins de 3 légendaires reçoit des cartes « Mana » sans Ultime |
+| Cartes rapides | Instantané, Rapide ou carte avec une Réaction : jouables pendant le tour adverse |
+| Spire | 0 à 6. « Spire X — » = bonus seulement exactement à la Spire X |
+| Ultime | En Spire 6, une légendaire de mana se joue en Ultime, puis passe face cachée (toujours de la mana, plus d’Ultime). La Spire redescend ensuite à 0 (réglable : `spireAfterUltimate`) |
+| Terrain | 6 emplacements pour les Personnages, Objets et Dessins éternels. Les Dessins normaux n’en prennent pas |
+| Personnages | Arrivent redressés mais ne peuvent ni attaquer ni utiliser leur effet ce tour-là. Attaquer ou utiliser l’effet les engage |
+| Combat | On n’attaque que les cartes engagées ; le Héros adverse, à tout moment. La carte attaquée réplique avec son ATK |
+| Interception | Mot-clé : quand le Héros allié est attaqué, la carte (redressée) peut s’engager pour prendre l’attaque et répliquer. Contre un Dessin, la redirection se fait à la main |
+| Héros | Attaque tant qu’il a de l’ATK (carte + armes + bonus), puis s’engage. Une arme perd 1 durabilité par attaque. Pouvoir : une fois par tour (rond à côté du portrait) |
+| Boucliers | 1 bouclier absorbe 1 blessure faite au Héros |
+| Mots-clés automatiques | Fonceur, Interception, Vigueur, Robuste, Portée, Immunité au combat, Éternel |
+| Unique | Une carte « unique » ne peut pas être deux fois sur le terrain du même joueur |
 
 ## Lancer le projet (développeurs)
 

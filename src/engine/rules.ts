@@ -5,61 +5,50 @@
    ========================================================================== */
 
 export const RULES = {
-  /** Cartes piochées en début de partie, puis à chaque fin de tour. */
-  handSize: 5,
-  /** En fin de tour, toute la main est défaussée avant de piocher. */
-  discardHandAtEndOfTurn: true,
+  /** Main de départ : [premier joueur, second joueur]. */
+  startingHand: [3, 5],
+  /** Spire de départ : [premier joueur, second joueur]. */
+  startingSpire: [0, 1],
+  /** Cartes qu'on peut changer au mulligan. */
+  mulliganMax: 3,
+  /** Cartes piochées au début de chaque tour (à partir de son deuxième tour). */
+  drawPerTurn: 2,
+  /** Cartes maximum en main à la fin de son tour. */
+  handLimit: 6,
   /** Deck vide : la défausse est mélangée pour former un nouveau deck. */
   reshuffleDiscardWhenEmpty: true,
 
-  /** Nombre maximal d'Alliés (Personnages) et d'Objets sur le terrain. */
-  maxAllies: 3,
-  maxObjects: 3,
-  /** Un Allié ne peut pas attaquer le tour où il est posé. */
+  /** Emplacements du terrain (Personnages, Objets et Dessins éternels). */
+  boardSlots: 6,
+  /** Cartes de mana : les légendaires du deck. */
+  manaCards: 3,
+  /** Un Personnage ne peut ni attaquer ni utiliser son effet le tour où il arrive. */
   summoningSickness: true,
 
-  /** Échelle de spire. */
+  /** Échelle de spire : elle monte de 1 au début de chaque tour (sauf le premier). */
   spireMin: 0,
   spireMax: 6,
-  startingSpire: 0,
-  /** Spire à atteindre pour lancer l'ultimate du Héros. */
+  /** Spire où l'on peut jouer une légendaire en Ultime. */
   ultimateSpire: 6,
-  /** L'ultimate ne peut être lancé qu'une fois par partie (sinon : à chaque retour à la spire 6). */
-  ultimateOncePerGame: false,
-  /** Spire après l'ultimate ou un Dessin légendaire. */
-  spireAfterUltimate: 0,
-
-  /** Cartes gardées en Zone Imagination à la fin du tour. */
-  imaginationLimit: 2,
-  /** Une carte posée en Imagination ne peut pas être jouée le tour où elle est posée. */
-  imaginationWaitsOneTurn: true,
+  /** Spire après un Ultime (null : la spire ne bouge pas). */
+  spireAfterUltimate: 0 as number | null,
 
   /** Points de vie du Héros s'il n'en a pas sur sa carte (ou pas de Héros). */
   defaultHeroHealth: 20,
 } as const;
 
-/* Les 4 grandes catégories de cartes (le Héros est à part).
-   Une carte dont le Sous-type contient « Equipement Héroïque » est toujours une arme (Objet).
-   - 'ally'    : Allié — va sur le terrain (3 maximum) et combat
-   - 'object'  : Objet — va sur le terrain (3 maximum), ne combat pas
-   - 'drawing' : Dessin — effet immédiat puis défausse, ou posé en Zone Imagination
-   Un Type absent de cette liste est traité comme un Dessin. */
+/* Grandes catégories de cartes (le Héros est à part).
+   - 'ally'    : Personnage — va sur le terrain et combat
+   - 'object'  : Objet — va sur le terrain, ne combat pas
+   - 'drawing' : Dessin — effet puis défausse, sauf s'il devient Éternel
+   Une carte dont le Sous-type contient « Equipement Héroïque » est une arme (Objet). */
 export type Category = 'ally' | 'object' | 'drawing';
 
-export const TYPE_CATEGORY: Record<string, Category> = {
-  Allié: 'ally',
-  Personnage: 'ally',
-  Jeton: 'ally',
-  Objet: 'object',
-  'Objet légendaire': 'object',
-  Dessin: 'drawing',
-  'Dessin de base': 'drawing',
-  'Dessin avancé': 'drawing',
-  'Dessin légendaire': 'drawing',
-  'Dessin de base jeton': 'drawing',
-};
+export function typeCategory(type: string): Category {
+  if (/dessin/i.test(type)) return 'drawing';
+  if (/objet/i.test(type)) return 'object';
+  if (/personnage|alli|jeton/i.test(type)) return 'ally';
+  return 'drawing';
+}
 
 export const HERO_TYPE = 'Héros';
-
-/* Types qui ne se lancent qu'à la spire de l'ultimate, et font ensuite redescendre la spire. */
-export const ULTIMATE_TYPES = new Set(['Dessin légendaire']);

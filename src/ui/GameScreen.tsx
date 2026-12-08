@@ -1,12 +1,15 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent as ReactDragEvent, type MouseEvent as ReactMouseEvent } from 'react';
-import type { Action, CardDef, GameState, PlayerIndex, Status, Target } from '../engine/types';
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type DragEvent as ReactDragEvent, type MouseEvent as ReactMouseEvent } from 'react';
+import type { Action, CardDef, GameState, PlayerIndex, Target } from '../engine/types';
 import { HERO_ATTACKER } from '../engine/types';
-import { KEYWORDS, KEYWORD_HELP } from '../engine/keywords';
-import { alliesOf, applyAction, attackOf, cannotTargetReason, hasKeyword, heroAttackOf, objectsOf, statusActive, canRiposte, cannotAttackReason, cannotImagineReason, cannotPlayReason, cannotUltimateReason, cardsToPay, categoryOf, defOf, healthOf, isAlly, other } from '../engine/game';
+import { KEYWORDS } from '../engine/keywords';
+import {
+  applyAction, attackOf, cannotAttackReason, cannotPlayReason, cannotTargetReason, cannotUltimateReason, cannotUseReason,
+  defOf, healthOf, heroAttackOf, heroDefOf, interceptorsOf, isSummoningSick, manaAvailable, manaTotal, other,
+} from '../engine/game';
 import { RULES } from '../engine/rules';
 import { CardBack, CardView, type CardStats } from './CardView';
 import { ContextMenu, type MenuItem } from './ContextMenu';
-import { COLORS } from './cardStyle';
+import { cardPalette } from './cardStyle';
 
 interface Props {
   initial: GameState;
@@ -15,39 +18,57 @@ interface Props {
   onQuit: () => void;
 }
 
-const HAND_SIZE = 138;
-const BOARD_SIZE = 124;
-const IMAGINATION_SIZE = 96;
-const INSPECT_SIZE = 300;
+const STAGE_W = 1920;
+const STAGE_H = 1080;
+const BOARD_SIZE = 112;
+const HAND_SIZE = 120;
+const LEG_SIZE = 88;
+const ZOOM_SIZE = 300;
 const HISTORY_LIMIT = 100;
 
-const STATUS_LABELS: Record<Status, string> = { surchauffe: 'Surchauffe', brulure: 'Brûlure', brulureSpire: 'Brûlure de Spire' };
-const STATUS_HELP: Record<Status, string> = {
-  surchauffe: 'Pas de Dessin Feu à son prochain tour.',
-  brulure: 'Ne peut pas se soigner à son prochain tour.',
-  brulureSpire: 'Chaque carte jouée depuis l’Imagination lui inflige 1 blessure.',
-};
+/* Positions sur la scène (maquette validée) : [joueur du haut, joueur du bas]. */
+const POS = {
+  hero: [76, 812],
+  row: [290, 630],
+  spire: [96, 600],
+  legs: [84, 842],
+  legsTitle: [216, 820],
+  pile: [150, 770],
+} as const;
+
+type DragFrom = 'hand' | 'board' | 'hero';
+type Hover = { def: CardDef; stats?: CardStats; note?: string } | null;
 
 export function GameScreen({ initial, hotseat, onRematch, onQuit }: Props) {
   const [history, setHistory] = useState<GameState[]>([initial]);
   const state = history[history.length - 1];
   const [selected, setSelected] = useState<string | null>(null);
-  const [inspected, setInspected] = useState<{ def: CardDef; stats?: CardStats } | null>(null);
+  const [hover, setHover] = useState<Hover>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null);
   const [discardOf, setDiscardOf] = useState<PlayerIndex | null>(null);
-  // Étapes à plusieurs clics : paiement en Volonté, choix de réplique, tri de l'Imagination.
-  const [paying, setPaying] = useState<{ uid: string; chosen: string[] } | null>(null);
-  const [riposteAsk, setRiposteAsk] = useState<{ attacker: string; defender: string } | null>(null);
-  const [trimImagination, setTrimImagination] = useState<string[] | null>(null);
-  // Carte en cours de glisser-déposer, et d'où elle vient.
-  const [drag, setDrag] = useState<{ uid: string; from: 'hand' | 'imagination' | 'board' | 'hero' } | null>(null);
-  // Le joueur actif est toujours en bas de l'écran. En mode « passe l'ordinateur »,
-  // sa main reste cachée jusqu'au clic sur l'écran de passage.
+  const [handDiscard, setHandDiscard] = useState<string[] | null>(null);
+  const [mulligan, setMulligan] = useState<string[]>([]);
+  const [drag, setDrag] = useState<{ uid: string; from: DragFrom } | null>(null);
+  // Réaction : le joueur qui ne joue pas prend la main pour jouer une carte rapide.
+  const [reactor, setReactor] = useState(false);
   const [revealedFor, setRevealedFor] = useState<PlayerIndex | null>(null);
-  const viewer = state.active;
-  const handHidden = hotseat && revealedFor !== state.active && state.phase === 'playing';
+  const [scale, setScale] = useState(1);
   const toastTimer = useRef<number>(0);
+
+  // Le joueur qui a la main est toujours en bas de l'écran.
+  const viewer: PlayerIndex = state.phase === 'mulligan' ? state.mulliganPlayer : reactor ? other(state.active) : state.active;
+  const top = other(viewer);
+  const needsPass = hotseat && state.phase !== 'over' && revealedFor !== viewer;
+  const myTurn = viewer === state.active && !reactor && state.phase === 'playing';
+  const canAct = !needsPass && state.phase === 'playing' && !state.pending;
+
+  useEffect(() => {
+    const fit = () => setScale(Math.min(window.innerWidth / STAGE_W, window.innerHeight / STAGE_H));
+    fit();
+    window.addEventListener('resize', fit);
+    return () => window.removeEventListener('resize', fit);
+  }, []);
 
   const showToast = useCallback((text: string) => {
     setToast(text);
@@ -70,139 +91,89 @@ export function GameScreen({ initial, hotseat, onRematch, onQuit }: Props) {
     setSelected(null);
   }, []);
 
-  const endTurn = useCallback(() => {
-    if (state.phase !== 'playing') return;
-    setSelected(null);
-    setPaying(null);
-    if (state.players[state.active].imagination.length > RULES.imaginationLimit) return setTrimImagination([]);
-    dispatch({ type: 'END_TURN' });
-  }, [dispatch, state]);
-
-  // Changement de joueur : on oublie la carte inspectée (elle pourrait venir de la main
-  // de l'autre joueur) et l'attaquant sélectionné.
+  // Changement de joueur : on oublie la sélection, le survol (il pourrait montrer la main de l'autre) et les choix en cours.
   useEffect(() => {
-    setInspected(null);
     setSelected(null);
-    setPaying(null);
-  }, [state.active]);
+    setHover(null);
+    setHandDiscard(null);
+    setMulligan([]);
+  }, [viewer, state.turn]);
 
-  // La sélection d'attaquant n'a plus de sens si la carte a quitté le terrain.
   useEffect(() => {
     if (selected && selected !== HERO_ATTACKER && state.cards[selected]?.zone !== 'board') setSelected(null);
   }, [selected, state]);
 
   useEffect(() => {
+    if (state.phase !== 'playing') setReactor(false);
+  }, [state.phase]);
+
+  useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement) return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); undo(); }
-      else if (e.key === 'Escape') { setSelected(null); setMenu(null); setDiscardOf(null); setPaying(null); }
+      else if (e.key === 'Escape') { setSelected(null); setMenu(null); setDiscardOf(null); setHandDiscard(null); }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [undo]);
 
-  const statsOf = useCallback((uid: string): CardStats => {
+  const statsOf = (uid: string): CardStats => {
     const def = defOf(state, uid);
     return { attack: attackOf(state, uid), health: healthOf(state, uid), baseAttack: def.attack, baseHealth: def.health };
-  }, [state]);
+  };
 
-  const inspect = (uid: string) => setInspected({ def: defOf(state, uid), stats: state.cards[uid].zone === 'board' ? statsOf(uid) : undefined });
+  const hoverCard = (uid: string) => {
+    const card = state.cards[uid];
+    const onBoard = card.zone === 'board';
+    const notes = [
+      onBoard && card.keywords.length ? `Mots-clés actifs : ${card.keywords.join(', ')}` : '',
+      onBoard && card.exhausted ? 'Engagée : peut être attaquée.' : '',
+      onBoard && isSummoningSick(state, uid) ? 'Vient d’arriver : ni attaque ni effet ce tour-ci.' : '',
+      card.zone === 'mana' && card.flipped ? 'Ultime déjà joué : reste une carte de mana.' : '',
+    ].filter(Boolean).join(' ');
+    setHover({ def: defOf(state, uid), stats: onBoard ? statsOf(uid) : undefined, note: notes || undefined });
+  };
+  const hoverProps = (uid: string) => ({ onMouseEnter: () => !drag && hoverCard(uid), onMouseLeave: () => setHover(null) });
 
-  /* ---------- Clics ---------- */
+  const openMenu = (e: ReactMouseEvent, items: MenuItem[]) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setMenu({ x: e.clientX, y: e.clientY, items });
+  };
+
+  /* ---------- Attaques ---------- */
 
   const attack = (target: Target, attacker = selected) => {
     if (!attacker) return;
     const reason = cannotAttackReason(state, attacker) ?? cannotTargetReason(state, target);
     if (reason) return showToast(reason);
-    // Le défenseur choisit de répliquer, s'il le peut.
-    if (target.kind === 'card' && isAlly(state, target.uid) && canRiposte(state, target.uid, attacker)) {
-      setRiposteAsk({ attacker, defender: target.uid });
-      return;
-    }
-    if (dispatch({ type: 'ATTACK', attacker, target, riposte: false })) setSelected(null);
+    if (dispatch({ type: 'ATTACK', attacker, target })) setSelected(null);
   };
 
-  const answerRiposte = (riposte: boolean) => {
-    if (!riposteAsk) return;
-    dispatch({ type: 'ATTACK', attacker: riposteAsk.attacker, target: { kind: 'card', uid: riposteAsk.defender }, riposte });
-    setRiposteAsk(null);
-    setSelected(null);
-  };
-
-  /** Jouer une carte : si elle coûte des cartes de la main, on passe en mode paiement. */
-  const startPlay = (uid: string) => {
-    const reason = cannotPlayReason(state, uid);
+  const select = (attacker: string) => {
+    if (!myTurn || !canAct) return;
+    if (selected === attacker) return setSelected(null);
+    const reason = cannotAttackReason(state, attacker);
     if (reason) return showToast(reason);
-    if (cardsToPay(state, uid) === 0) dispatch({ type: 'PLAY_CARD', uid, payWith: [] });
-    else {
-      // La carte reste cachée (face cachée sur le terrain) tant qu'elle n'est pas payée.
-      setInspected(null);
-      setPaying({ uid, chosen: [] });
-    }
-  };
-
-  const togglePayment = (uid: string) => {
-    if (!paying || uid === paying.uid) return;
-    const chosen = paying.chosen.includes(uid) ? paying.chosen.filter(u => u !== uid) : [...paying.chosen, uid];
-    if (chosen.length === cardsToPay(state, paying.uid)) {
-      dispatch({ type: 'PLAY_CARD', uid: paying.uid, payWith: chosen });
-      setPaying(null);
-    } else setPaying({ ...paying, chosen });
-  };
-
-  const clickHandCard = (e: ReactMouseEvent, uid: string) => {
-    if (paying) return togglePayment(uid);
-    setSelected(null);
-    const def = defOf(state, uid);
-    if (categoryOf(def) !== 'drawing' || state.cards[uid].owner !== state.active) return startPlay(uid);
-    // Un Dessin se lance, ou se pose en Zone Imagination pour faire bouger la spire.
-    e.stopPropagation();
-    const spire = state.players[state.active].spire;
-    const playReason = cannotPlayReason(state, uid);
-    const imagineReason = cannotImagineReason(state, uid);
-    openMenu(e, [
-      { label: def.name, header: true },
-      { label: `Lancer (${def.spire} Volonté)`, action: () => startPlay(uid), disabled: !!playReason },
-      { separator: true },
-      { label: `Imagination : spire ${spire} → ${Math.min(RULES.spireMax, spire + 1)}`, action: () => dispatch({ type: 'IMAGINE', uid, direction: 1 }), disabled: !!imagineReason || spire >= RULES.spireMax },
-      { label: `Imagination : spire ${spire} → ${Math.max(RULES.spireMin, spire - 1)}`, action: () => dispatch({ type: 'IMAGINE', uid, direction: -1 }), disabled: !!imagineReason || spire <= RULES.spireMin },
-    ]);
-  };
-
-  /** Menu de choix de la spire quand un Dessin est posé en Zone Imagination. */
-  const askImagine = (e: ReactMouseEvent, uid: string) => {
-    const reason = cannotImagineReason(state, uid);
-    if (reason) return showToast(reason);
-    const spire = state.players[state.active].spire;
-    openMenu(e, [
-      { label: 'Poser en Imagination', header: true },
-      { label: `Spire ${spire} → ${Math.min(RULES.spireMax, spire + 1)}`, action: () => dispatch({ type: 'IMAGINE', uid, direction: 1 }), disabled: spire >= RULES.spireMax },
-      { label: `Spire ${spire} → ${Math.max(RULES.spireMin, spire - 1)}`, action: () => dispatch({ type: 'IMAGINE', uid, direction: -1 }), disabled: spire <= RULES.spireMin },
-    ]);
+    setSelected(attacker);
   };
 
   /* ---------- Glisser-déposer ---------- */
 
-  type DragFrom = 'hand' | 'imagination' | 'board' | 'hero';
-  const canDrag = (uid: string, from: DragFrom) =>
-    !paying && !handHidden && state.phase === 'playing'
-    && (from === 'hero' || state.cards[uid].owner === state.active)
-    && (from !== 'board' && from !== 'hero' || !cannotAttackReason(state, uid));
-
-  const dragSource = (uid: string, from: DragFrom) => ({
-    draggable: canDrag(uid, from),
+  const dragSource = (uid: string, from: DragFrom, enabled: boolean) => ({
+    draggable: enabled,
     onDragStart: (e: ReactDragEvent) => {
       e.dataTransfer.setData('text/plain', uid);
       e.dataTransfer.effectAllowed = 'move';
       setMenu(null);
+      setHover(null);
       setSelected(null);
       setDrag({ uid, from });
     },
     onDragEnd: () => setDrag(null),
   });
 
-  /** Zone de dépôt : accept dit si la carte glissée peut y aller. */
-  const dropTarget = (accept: (d: { uid: string; from: DragFrom }) => boolean, onDrop: (e: ReactDragEvent, uid: string) => void) => ({
+  const dropTarget = (accept: (d: { uid: string; from: DragFrom }) => boolean, onDrop: (uid: string) => void) => ({
     onDragOver: (e: ReactDragEvent) => {
       if (drag && accept(drag)) {
         e.preventDefault();
@@ -215,419 +186,382 @@ export function GameScreen({ initial, hotseat, onRematch, onQuit }: Props) {
       e.stopPropagation();
       const { uid } = drag;
       setDrag(null);
-      onDrop(e, uid);
+      onDrop(uid);
     },
   });
+  const isAttackDrag = (d: { from: DragFrom }) => d.from === 'board' || d.from === 'hero';
 
-  const toMyBoard = (d: { from: DragFrom }) => d.from === 'hand' || d.from === 'imagination';
-  const toImagination = (d: { uid: string; from: DragFrom }) => d.from === 'hand' && categoryOf(defOf(state, d.uid)) === 'drawing';
-  const toAttack = (d: { from: DragFrom }) => d.from === 'board' || d.from === 'hero';
+  /* ---------- Main ---------- */
 
-  const clickImaginationCard = (uid: string) => {
-    if (paying) return showToast('Seules les cartes de ta main servent à payer.');
-    setSelected(null);
-    startPlay(uid);
-  };
-
-  const clickBoardCard = (uid: string) => {
-    const card = state.cards[uid];
-    if (card.owner !== state.active) {
-      if (selected) attack({ kind: 'card', uid });
-      else showToast('Choisis d’abord une de tes cartes pour attaquer.');
+  const clickHand = (uid: string) => {
+    if (needsPass) return;
+    if (handDiscard) {
+      setHandDiscard(handDiscard.includes(uid) ? handDiscard.filter(u => u !== uid) : [...handDiscard, uid]);
       return;
     }
-    if (selected === uid) return setSelected(null);
-    const reason = cannotAttackReason(state, uid);
-    if (reason) return showToast(reason);
-    setSelected(uid);
+    dispatch({ type: 'PLAY_CARD', uid });
   };
 
-  const clickHero = (player: PlayerIndex) => {
-    if (player === state.active && !paying) {
-      if (selected === HERO_ATTACKER) return setSelected(null);
-      const reason = cannotAttackReason(state, HERO_ATTACKER);
-      if (reason) return showToast(reason);
-      return setSelected(HERO_ATTACKER);
+  const endTurn = () => {
+    if (!myTurn || !canAct) return;
+    setSelected(null);
+    const excess = state.players[viewer].hand.length - RULES.handLimit;
+    if (excess > 0) {
+      if (!handDiscard) return setHandDiscard([]);
+      if (handDiscard.length !== excess) return showToast(`Choisis ${excess} carte${excess > 1 ? 's' : ''} à défausser.`);
+      if (dispatch({ type: 'END_TURN', discard: handDiscard })) setHandDiscard(null);
+      return;
     }
-    if (player !== state.active && selected) attack({ kind: 'hero', player });
+    dispatch({ type: 'END_TURN' });
   };
 
-  /* ---------- Menu clic droit (bac à sable) ---------- */
-
-  const openMenu = (e: ReactMouseEvent, items: MenuItem[]) => {
-    e.preventDefault();
-    setMenu({ x: e.clientX, y: e.clientY, items });
-  };
+  /* ---------- Menus du clic droit (bac à sable) ---------- */
 
   const cardMenu = (e: ReactMouseEvent, uid: string) => {
     const card = state.cards[uid];
     const def = defOf(state, uid);
-    const t: Target = { kind: 'card', uid };
+    const target: Target = { kind: 'card', uid };
+    const adjust = (stat: 'damage' | 'attack' | 'health', delta: number) => dispatch({ type: 'ADJUST', target, stat, delta });
     const items: MenuItem[] = [{ label: def.name, header: true }];
-    if (card.zone === 'board') {
+    if (card.zone === 'hand') {
       items.push(
-        { label: card.exhausted ? 'Désengager' : 'Utiliser son effet {T} (engager)', action: () => dispatch({ type: 'TAP', target: t, mode: card.exhausted ? 'disengage' : 'use' }) },
+        { label: `Jouer (${def.spire} mana)`, action: () => dispatch({ type: 'PLAY_CARD', uid }), disabled: !!cannotPlayReason(state, uid), title: cannotPlayReason(state, uid) ?? undefined },
+        { label: 'Poser sur le terrain sans payer', action: () => dispatch({ type: 'MOVE', uid, to: 'board' }) },
+        { label: 'Défausser', action: () => dispatch({ type: 'MOVE', uid, to: 'discard' }), danger: true },
+        { label: 'Remettre sur le deck', action: () => dispatch({ type: 'MOVE', uid, to: 'deck' }) },
       );
-      if (!card.exhausted) items.push({ label: 'Engager sans effet', action: () => dispatch({ type: 'TAP', target: t, mode: 'engage' }) });
-      items.push({ separator: true });
-      if (isAlly(state, uid) || categoryOf(def) === 'object') {
-        items.push(
-          { label: 'Infliger 1 dégât', action: () => dispatch({ type: 'ADJUST', target: t, stat: 'damage', delta: 1 }) },
-          { label: 'Soigner 1 PV', action: () => dispatch({ type: 'ADJUST', target: t, stat: 'damage', delta: -1 }), disabled: card.damage === 0 },
-          { label: '+1 PV max', action: () => dispatch({ type: 'ADJUST', target: t, stat: 'health', delta: 1 }) },
-          { label: '−1 PV max', action: () => dispatch({ type: 'ADJUST', target: t, stat: 'health', delta: -1 }) },
-          { label: '+1 ATK', action: () => dispatch({ type: 'ADJUST', target: t, stat: 'attack', delta: 1 }) },
-          { label: '−1 ATK', action: () => dispatch({ type: 'ADJUST', target: t, stat: 'attack', delta: -1 }) },
-          { separator: true },
-        );
-      }
-      // Mots-clés : ajouter / retirer (effets de cartes pas encore programmés).
-      for (const k of KEYWORDS) {
-        const on = hasKeyword(state, uid, k);
-        items.push({ label: `${on ? '✓' : '+'} ${k}`, title: KEYWORD_HELP[k], action: () => dispatch({ type: 'KEYWORD', uid, keyword: k, on: !on }) });
-      }
-      items.push({ separator: true });
+    } else if (card.zone === 'mana') {
+      const ult = cannotUltimateReason(state, uid);
+      items.push(
+        { label: 'Jouer l’Ultime', action: () => dispatch({ type: 'ULTIMATE', uid }), disabled: !!ult, title: ult ?? undefined },
+        { separator: true },
+        { label: card.exhausted ? 'Redresser (rendre 1 mana)' : 'Engager (payer 1 mana)', action: () => dispatch({ type: 'TAP', target, mode: card.exhausted ? 'disengage' : 'engage' }) },
+      );
+    } else {
+      const use = cannotUseReason(state, uid);
+      items.push(
+        { label: 'Utiliser son effet (s’engager)', action: () => dispatch({ type: 'TAP', target, mode: 'use' }), disabled: !!use, title: use ?? undefined },
+        { label: card.exhausted ? 'Redresser (manuel)' : 'Engager (manuel)', action: () => dispatch({ type: 'TAP', target, mode: card.exhausted ? 'disengage' : 'engage' }) },
+        { separator: true },
+        { label: '1 blessure', action: () => adjust('damage', 1) },
+        { label: 'Soigner 1', action: () => adjust('damage', -1), disabled: card.damage <= 0 },
+        { label: 'ATK +1', action: () => adjust('attack', 1) },
+        { label: 'ATK −1', action: () => adjust('attack', -1) },
+        { label: 'PV +1', action: () => adjust('health', 1) },
+        { separator: true },
+        ...KEYWORDS.map(k => ({ label: `${card.keywords.includes(k) ? '✓ ' : ''}${k}`, action: () => dispatch({ type: 'KEYWORD', uid, keyword: k, on: !card.keywords.includes(k) }) })),
+        { separator: true },
+        { label: 'Renvoyer en main', action: () => dispatch({ type: 'MOVE', uid, to: 'hand' }) },
+        { label: 'Défausser', action: () => dispatch({ type: 'MOVE', uid, to: 'discard' }), danger: true },
+        { label: 'Remettre sur le deck', action: () => dispatch({ type: 'MOVE', uid, to: 'deck' }) },
+      );
     }
-    if (card.zone !== 'hand') items.push({ label: 'Renvoyer en main', action: () => dispatch({ type: 'MOVE', uid, to: 'hand' }) });
-    if (card.zone !== 'board') items.push({ label: 'Poser sur le terrain (gratuit)', action: () => dispatch({ type: 'MOVE', uid, to: 'board' }) });
-    if (card.zone !== 'imagination') items.push({ label: 'Poser en Imagination (sans bouger la spire)', action: () => dispatch({ type: 'MOVE', uid, to: 'imagination' }) });
-    if (card.zone !== 'discard') items.push({ label: 'Défausser', action: () => dispatch({ type: 'MOVE', uid, to: 'discard' }) });
-    items.push({ label: 'Remettre sur le deck', action: () => dispatch({ type: 'MOVE', uid, to: 'deck' }) });
     openMenu(e, items);
   };
 
   const heroMenu = (e: ReactMouseEvent, player: PlayerIndex) => {
-    const t: Target = { kind: 'hero', player };
+    const p = state.players[player];
+    const target: Target = { kind: 'hero', player };
+    const adjust = (stat: 'damage' | 'spire' | 'shields' | 'heroAttack', delta: number) => dispatch({ type: 'ADJUST', target, stat, delta });
     openMenu(e, [
-      { label: `Héros de ${state.players[player].name}`, header: true },
-      { label: 'Infliger 1 blessure', action: () => dispatch({ type: 'ADJUST', target: t, stat: 'damage', delta: 1 }) },
-      { label: 'Soigner 1 PV', action: () => dispatch({ type: 'ADJUST', target: t, stat: 'damage', delta: -1 }) },
-      { label: '+1 bouclier', action: () => dispatch({ type: 'ADJUST', target: t, stat: 'shields', delta: 1 }) },
-      { label: '−1 bouclier', action: () => dispatch({ type: 'ADJUST', target: t, stat: 'shields', delta: -1 }), disabled: state.players[player].shields === 0 },
-      { label: '+1 ATK au Héros (jusqu’à la fin du tour)', action: () => dispatch({ type: 'ADJUST', target: t, stat: 'heroAttack', delta: 1 }) },
-      { label: '−1 ATK au Héros', action: () => dispatch({ type: 'ADJUST', target: t, stat: 'heroAttack', delta: -1 }) },
-      state.players[player].heroExhausted
-        ? { label: 'Désengager le Héros', action: () => dispatch({ type: 'TAP', target: t, mode: 'disengage' }) }
-        : { label: 'Utiliser l’effet {T} du Héros (engager)', action: () => dispatch({ type: 'TAP', target: t, mode: 'use' }) },
+      { label: heroDefOf(state, player)?.name ?? p.name, header: true },
+      { label: '1 blessure', action: () => adjust('damage', 1) },
+      { label: '3 blessures', action: () => adjust('damage', 3) },
+      { label: 'Soigner 1', action: () => adjust('damage', -1) },
+      { label: 'Soigner 3', action: () => adjust('damage', -3) },
+      { label: 'Bouclier +1', action: () => adjust('shields', 1) },
+      { label: 'Bouclier −1', action: () => adjust('shields', -1), disabled: p.shields <= 0 },
+      { label: 'ATK du Héros +1 (ce tour)', action: () => adjust('heroAttack', 1) },
+      { label: 'ATK du Héros −1 (ce tour)', action: () => adjust('heroAttack', -1) },
       { separator: true },
-      { label: 'Spire +1', action: () => dispatch({ type: 'ADJUST', target: t, stat: 'spire', delta: 1 }) },
-      { label: 'Spire −1', action: () => dispatch({ type: 'ADJUST', target: t, stat: 'spire', delta: -1 }) },
-      { label: 'Générer 1 Volonté', action: () => dispatch({ type: 'ADJUST', target: t, stat: 'will', delta: 1 }) },
-      { label: 'Retirer 1 Volonté générée', action: () => dispatch({ type: 'ADJUST', target: t, stat: 'will', delta: -1 }), disabled: state.players[player].will === 0 },
+      { label: 'Monter d’une Spire', action: () => adjust('spire', 1), disabled: p.spire >= RULES.spireMax },
+      { label: 'Descendre d’une Spire', action: () => adjust('spire', -1), disabled: p.spire <= RULES.spireMin },
       { label: 'Piocher une carte', action: () => dispatch({ type: 'DRAW', player }) },
+      { label: p.heroExhausted ? 'Redresser le Héros' : 'Engager le Héros', action: () => dispatch({ type: 'TAP', target, mode: p.heroExhausted ? 'disengage' : 'engage' }) },
       { separator: true },
-      ...(['surchauffe', 'brulure', 'brulureSpire'] as Status[]).map(st => {
-        const on = statusActive(state, player, st);
-        return { label: `${on ? 'Retirer' : 'Appliquer'} ${STATUS_LABELS[st]}`, title: STATUS_HELP[st], action: () => dispatch({ type: 'STATUS', player, status: st, on: !on }) };
-      }),
-      { separator: true },
-      { label: 'Abandonner la partie', danger: true, action: () => dispatch({ type: 'CONCEDE', player }) },
+      { label: 'Abandonner la partie', action: () => dispatch({ type: 'CONCEDE', player }), danger: true },
     ]);
   };
 
-  /* ---------- Affichage ---------- */
+  /* ---------- Rendu ---------- */
 
-  const attackerName = (a: string) => (a === HERO_ATTACKER ? `Le Héros de ${state.players[state.active].name}` : defOf(state, a).name);
-  const attackerPower = (a: string) => (a === HERO_ATTACKER ? heroAttackOf(state, state.active) : attackOf(state, a));
-
-  const bottom = viewer;
-  const top = other(viewer);
-  // Cibles possibles (Provocation prise en compte) pendant qu'un attaquant est choisi ou glissé.
-  const aiming = !!selected || drag?.from === 'board' || drag?.from === 'hero';
-  const attackableTargets = useMemo(
-    () => new Set(aiming ? state.players[other(state.active)].board.filter(uid => !cannotTargetReason(state, { kind: 'card', uid })) : []),
-    [aiming, state],
-  );
-  const heroTargetable = aiming && !cannotTargetReason(state, { kind: 'hero', player: other(state.active) });
-
-  const renderImagination = (player: PlayerIndex) => (
-    <div className={`imagination ${player === state.active && drag && toImagination(drag) ? 'is-drop' : ''}`} title={`Zone Imagination : ${RULES.imaginationLimit} cartes gardées en fin de tour`}
-      {...(player === state.active ? dropTarget(toImagination, askImagine) : {})}>
-      <span className="zone-label">Imagination</span>
-      <div className="imagination-cards">
-        {state.players[player].imagination.length === 0 && <span className="imagination-empty">Vide</span>}
-        {state.players[player].imagination.filter(uid => uid !== paying?.uid).map(uid => {
-          const playable = player === state.active && !cannotPlayReason(state, uid);
-          const waiting = state.cards[uid].enteredOnTurn === state.turn && player === state.active;
-          return (
-            <button key={uid} className={`imagination-card ${playable ? 'is-playable' : ''} ${waiting ? 'is-waiting' : ''}`}
-              title={waiting ? 'Posée ce tour-ci : jouable au prochain tour' : undefined}
-              {...dragSource(uid, 'imagination')}
-              onClick={() => player === state.active && clickImaginationCard(uid)} onContextMenu={e => cardMenu(e, uid)} onMouseEnter={() => inspect(uid)}>
-              <CardView def={defOf(state, uid)} size={IMAGINATION_SIZE} />
-            </button>
-          );
-        })}
-      </div>
-    </div>
-  );
-
-  const renderBoard = (player: PlayerIndex) => (
-    <div className={`board-row ${player === bottom ? 'is-mine' : 'is-theirs'} ${player === state.active && drag && toMyBoard(drag) ? 'is-drop' : ''}`}
-      {...(player === state.active ? dropTarget(toMyBoard, (_, uid) => startPlay(uid)) : {})}>
-      {renderImagination(player)}
-      <span className="board-count" title="Alliés et Objets sur le terrain">
-        Alliés {alliesOf(state, player).length}/{RULES.maxAllies} · Objets {objectsOf(state, player).length}/{RULES.maxObjects}
-      </span>
-      {state.players[player].board.length === 0 && !(paying && player === state.active) && <span className="board-empty">{player === state.active ? 'Glisse une carte ici pour la jouer' : 'Terrain vide'}</span>}
-      {state.players[player].board.map(uid => {
-        const card = state.cards[uid];
-        const ready = card.owner === state.active && !cannotAttackReason(state, uid);
-        const classes = [
-          'board-card',
-          ready ? 'is-ready' : '',
-          card.exhausted ? 'is-exhausted' : '',
-          selected === uid ? 'is-selected' : '',
-          attackableTargets.has(uid) ? 'is-target' : '',
-        ].join(' ');
-        const enemy = card.owner !== state.active;
-        return (
-          <button key={uid} className={classes} onClick={() => clickBoardCard(uid)} onContextMenu={e => cardMenu(e, uid)} onMouseEnter={() => inspect(uid)}
-            {...(enemy ? dropTarget(d => toAttack(d) && attackableTargets.has(uid), (_, attacker) => attack({ kind: 'card', uid }, attacker)) : dragSource(uid, 'board'))}>
-            <CardView def={defOf(state, uid)} size={BOARD_SIZE} stats={statsOf(uid)} />
-            {(card.keywords.length > 0 || card.eternal) && (
-              <span className="kw-chips">
-                {card.keywords.filter(k => k !== 'Éternel').map(k => <i key={k} title={KEYWORD_HELP[k as keyof typeof KEYWORD_HELP]}>{k}</i>)}
-                {card.eternal && <i className="kw-eternal" title={KEYWORD_HELP['Éternel']}>Éternel</i>}
-              </span>
-            )}
-          </button>
-        );
-      })}
-      {paying && player === state.active && (
-        // Carte posée face cachée tant qu'elle n'est pas payée.
-        <div className="board-card is-pending" title="En attente de paiement">
-          <CardBack size={BOARD_SIZE} />
-          <span className="pending-label">Paiement…</span>
-        </div>
-      )}
-    </div>
-  );
-
-  const renderHero = (player: PlayerIndex) => {
+  const side = (player: PlayerIndex, pos: 0 | 1) => {
     const p = state.players[player];
-    const heroDef = p.heroDefId ? state.defs[p.heroDefId] : null;
-    const isTarget = heroTargetable && player !== state.active;
-    const heroAtk = heroAttackOf(state, player);
-    const canHeroAttack = player === state.active && !cannotAttackReason(state, HERO_ATTACKER);
-    const statuses = (['surchauffe', 'brulure', 'brulureSpire'] as Status[]).filter(st => statusActive(state, player, st));
+    const mine = pos === 1;
+    const heroDef = heroDefOf(state, player);
+    const pal = heroDef ? cardPalette(heroDef) : null;
+    const enemyOfActive = player !== state.active;
+    const heroTargetable = !!selected && enemyOfActive && myTurn;
+    const heroCanAttack = mine && myTurn && !cannotAttackReason(state, HERO_ATTACKER);
+    const powerUsed = p.heroPowerTurn === state.turn;
+    const heroStyle = {
+      '--hero-top': pal ? pal.light : '#6a8fb5',
+      '--hero-bottom': pal ? pal.inkDark : '#1b2837',
+      ...(heroDef?.image ? { backgroundImage: `url("${heroDef.image.replace(/["\\\n\r]/g, '')}")` } : {}),
+    } as CSSProperties;
+    const slots = Array.from({ length: RULES.boardSlots }, (_, i) => p.board[i] ?? null);
+
     return (
-      <div className={`hero ${player === state.active ? 'is-active' : ''} ${isTarget ? 'is-target' : ''} ${p.heroExhausted ? 'is-exhausted' : ''} ${canHeroAttack ? 'can-attack' : ''} ${selected === HERO_ATTACKER && player === state.active ? 'is-selected' : ''}`}>
-        <button className="hero-plate" onClick={() => clickHero(player)} onContextMenu={e => heroMenu(e, player)}
-          {...(player !== state.active ? dropTarget(d => toAttack(d) && heroTargetable, (_, attacker) => attack({ kind: 'hero', player }, attacker)) : dragSource(HERO_ATTACKER, 'hero'))}
-          onMouseEnter={() => heroDef && setInspected({ def: heroDef, stats: { attack: 0, health: p.heroHealth, baseHealth: p.heroMaxHealth } })}
-          style={{ '--hero-el': (COLORS[heroDef?.color ?? 'Gris'] ?? COLORS.Gris).hex } as CSSProperties}>
-          <span className="hero-name">{p.name}</span>
-          <span className="hero-title">{heroDef?.name ?? 'Sans Héros'}</span>
-          <span className={`hero-health ${p.heroHealth < p.heroMaxHealth ? 'is-hurt' : ''}`} title="Points de vie du Héros">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10Z" /></svg>
-            {p.heroHealth}
-          </span>
-          <span className="hero-extras">
-            {heroAtk > 0 && <span className="hero-atk" title="ATK du Héros (armes et bonus)">⚔ {heroAtk}</span>}
-            {p.shields > 0 && <span className="hero-shields" title="Boucliers : chacun absorbe 1 blessure">{p.shields} bouclier{p.shields > 1 ? 's' : ''}</span>}
-            {p.heroExhausted && <span className="hero-tapped">Engagé</span>}
-          </span>
-        </button>
-        {statuses.length > 0 && (
-          <div className="hero-statuses">
-            {statuses.map(st => <span key={st} className={`status status--${st}`} title={STATUS_HELP[st]}>{STATUS_LABELS[st]}</span>)}
-          </div>
-        )}
-        <div className="spire" title={`Spire ${p.spire} — ultimate à la spire ${RULES.ultimateSpire}`}>
-          <span className="spire-label">Spire</span>
-          <span className="spire-track">
-            {Array.from({ length: RULES.spireMax - RULES.spireMin + 1 }, (_, i) => RULES.spireMin + i).map(level => (
-              <i key={level} className={`${level === p.spire ? 'is-current' : ''} ${level < p.spire ? 'is-passed' : ''} ${level === RULES.ultimateSpire ? 'is-ultimate' : ''}`}>{level}</i>
-            ))}
-          </span>
-          {player === state.active && (
-            <button className="btn btn-small btn-ultimate" disabled={!!cannotUltimateReason(state, player)} title={cannotUltimateReason(state, player) ?? 'Lancer l’ultimate du Héros'}
-              onClick={() => dispatch({ type: 'ULTIMATE', player })}>
-              {p.ultimateUsed && RULES.ultimateOncePerGame ? 'Ultimate utilisé' : 'Ultimate'}
-            </button>
-          )}
+      <>
+        {/* Spire */}
+        <div className="spire" style={{ top: POS.spire[pos] }}>
+          <h5>{mine ? 'Ta Spire' : 'Spire adverse'}</h5>
+          {Array.from({ length: RULES.spireMax - RULES.spireMin + 1 }, (_, i) => i + RULES.spireMin).map(i => (
+            <div key={i} className={`spire-step${i < p.spire ? ' is-done' : ''}${i === p.spire ? ' is-now' : ''}${i === RULES.ultimateSpire ? ' is-ult' : ''}`}>
+              {i === RULES.ultimateSpire ? `${i} ✦` : i}
+            </div>
+          ))}
         </div>
-        {p.will > 0 && <div className="will-pool" title="Volonté générée par des effets, utilisable ce tour en plus des cartes de la main">+{p.will}<small>Volonté</small></div>}
-        <div className="piles">
-          <div className="pile" title="Cartes restantes dans le deck">
-            {p.deck.length ? <CardBack size={46} /> : <div className="pile-empty" />}
-            <span>{p.deck.length}</span>
+
+        {/* Héros */}
+        <div className="heroWrap" style={{ top: POS.hero[pos] }}>
+          <div className="hero-name">{heroDef?.name ?? p.name}<br /><small style={{ fontSize: 13, opacity: .8 }}>{p.name}</small></div>
+          <div
+            className={`portrait${p.heroExhausted ? ' is-tapped' : ''}${selected === HERO_ATTACKER && mine ? ' is-selected' : ''}${heroTargetable ? ' is-target' : ''}`}
+            style={heroStyle}
+            onClick={() => (mine ? select(HERO_ATTACKER) : heroTargetable && attack({ kind: 'hero', player }))}
+            onContextMenu={e => heroMenu(e, player)}
+            onMouseEnter={() => heroDef && !drag && setHover({ def: heroDef, note: `PV ${p.heroHealth} / ${p.heroMaxHealth}${p.shields ? ` · ${p.shields} bouclier${p.shields > 1 ? 's' : ''}` : ''}` })}
+            onMouseLeave={() => setHover(null)}
+            {...(mine ? dragSource(HERO_ATTACKER, 'hero', heroCanAttack && canAct) : dropTarget(d => isAttackDrag(d) && enemyOfActive, uid => attack({ kind: 'hero', player }, uid)))}
+          >
+            {!heroDef?.image && <div className="portrait-noArt" />}
           </div>
-          <button className="pile" title="Voir la défausse" onClick={() => setDiscardOf(player)}>
-            {p.discard.length ? <CardView def={defOf(state, p.discard[p.discard.length - 1])} size={46} /> : <div className="pile-empty" />}
-            <span>{p.discard.length}</span>
+          {p.shields > 0 && <div className="hero-shield" title="Boucliers">{p.shields}</div>}
+          {heroAttackOf(state, player) > 0 && <div className="hero-atk" title="ATK du Héros">{heroAttackOf(state, player)}</div>}
+          <div className="hero-hp" title="Points de vie">{p.heroHealth}</div>
+          <button
+            className="hero-power"
+            disabled={!mine || !myTurn || !canAct || powerUsed || !heroDef}
+            title={heroDef ? `Pouvoir : ${heroDef.text.replace(/<[^>]+>/g, '')}` : ''}
+            onClick={() => dispatch({ type: 'HERO_POWER', player })}
+            onMouseEnter={() => heroDef && setHover({ def: heroDef, note: powerUsed ? 'Pouvoir déjà utilisé ce tour-ci.' : 'Clique sur le rond pour utiliser le pouvoir (une fois par tour).' })}
+            onMouseLeave={() => setHover(null)}
+          >
+            {powerUsed ? 'Pouvoir utilisé' : 'Pouvoir'}
           </button>
         </div>
-      </div>
+
+        {/* Légendaires (mana) */}
+        <div className="legs-title" style={{ top: POS.legsTitle[pos] }}>
+          {mine ? 'Tes légendaires' : 'Légendaires adverses'} · mana {manaAvailable(state, player)}/{manaTotal(state, player)}
+        </div>
+        <div className="legs" style={{ top: POS.legs[pos] }}>
+          {p.mana.map(uid => {
+            const card = state.cards[uid];
+            const ultReady = mine && !cannotUltimateReason(state, uid);
+            return (
+              <div key={uid} className={`leg${card.exhausted ? ' is-tapped' : ''}${ultReady ? ' is-ultimate' : ''}`}
+                onClick={e => cardMenu(e, uid)} onContextMenu={e => cardMenu(e, uid)} {...(card.flipped ? {} : hoverProps(uid))}>
+                {card.flipped ? <CardBack size={LEG_SIZE} label="✦" /> : <CardView def={defOf(state, uid)} size={LEG_SIZE} />}
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Terrain */}
+        <div
+          className={`row${mine && drag?.from === 'hand' ? ' is-drop' : ''}`}
+          style={{ top: POS.row[pos] }}
+          {...(mine ? dropTarget(d => d.from === 'hand', uid => dispatch({ type: 'PLAY_CARD', uid })) : {})}
+        >
+          {slots.map((uid, i) => {
+            if (!uid) return <div key={`empty${i}`} className="slot slot--empty" />;
+            const card = state.cards[uid];
+            const attackable = !!selected && !mine && myTurn && !cannotTargetReason(state, { kind: 'card', uid });
+            const ready = mine && myTurn && canAct && !cannotAttackReason(state, uid);
+            const cls = [
+              'slot', card.exhausted && 'is-tapped', mine && isSummoningSick(state, uid) && !card.exhausted && 'is-sick',
+              selected === uid && 'is-selected', attackable && 'is-attackable', ready && selected !== uid && 'is-ready',
+            ].filter(Boolean).join(' ');
+            return (
+              <div key={uid} className={cls}
+                onClick={() => (mine ? select(uid) : attackable ? attack({ kind: 'card', uid }) : selected && showToast(cannotTargetReason(state, { kind: 'card', uid }) ?? ''))}
+                onContextMenu={e => cardMenu(e, uid)}
+                {...hoverProps(uid)}
+                {...(mine ? dragSource(uid, 'board', ready) : dropTarget(d => isAttackDrag(d), att => attack({ kind: 'card', uid }, att)))}
+              >
+                <CardView def={defOf(state, uid)} size={BOARD_SIZE} stats={statsOf(uid)} />
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Deck et défausse */}
+        <div className="pile" style={{ top: POS.pile[pos] }}>
+          <div className="pile-stack" title="Deck" />
+          <button onClick={() => setDiscardOf(player)}>Deck · {p.deck.length}<br />Défausse · {p.discard.length}</button>
+        </div>
+      </>
     );
   };
 
-  const winner = state.winner === null ? null : state.players[state.winner];
+  const me = state.players[viewer];
+  const handHidden = needsPass;
+  const excess = me.hand.length - RULES.handLimit;
+  const hint = state.pending ? null
+    : handDiscard ? `Main pleine : choisis ${excess} carte${excess > 1 ? 's' : ''} à défausser, puis « Fin du tour ».`
+      : reactor ? 'Réaction : tu peux jouer une carte rapide avec ta mana restante.'
+        : selected ? 'Choisis une cible : le Héros adverse ou une carte engagée.'
+          : null;
+  const handCards = me.hand;
+  const spacing = Math.min(112, 760 / Math.max(1, handCards.length));
+  const oppHand = state.players[top].hand.length;
 
   return (
     <div className="game" onClick={() => setMenu(null)}>
-      <main className="table">
-        <section className="side side--top">
-          {renderHero(top)}
-          <div className="hand hand--theirs" aria-label="Main adverse">
-            {state.players[top].hand.map(uid => <CardBack key={uid} size={64} />)}
-          </div>
-        </section>
+      <div className="stage" style={{ '--scale': scale } as CSSProperties}>
+        <div className="table"><div className="mat"><div className="mat-mid" /></div></div>
 
-        <section className="battlefield">
-          {renderBoard(top)}
-          <div className="midline">
-            <span className="midline-turn">Tour {state.turn} — {state.players[state.active].name}</span>
-            <span className="midline-hint">
-              {paying
-                ? `Paiement : choisis encore ${cardsToPay(state, paying.uid) - paying.chosen.length} carte(s) de ta main à défausser.`
-                : selected ? `${selected === HERO_ATTACKER ? 'Ton Héros attaque' : 'Attaque'} : choisis une cible (en rouge).` : 'Glisse une carte sur le terrain pour la jouer, un Dessin en Imagination, un Allié sur une cible pour attaquer. Clic droit : outils.'}
-            </span>
-            {paying && <button className="btn btn-small" onClick={() => setPaying(null)}>Annuler le paiement</button>}
-            <button className="btn btn-small" onClick={undo} disabled={history.length < 2} title="Annuler la dernière action (Ctrl+Z)">Annuler</button>
-            <button className="btn btn-primary btn-endTurn" onClick={endTurn} disabled={state.phase !== 'playing'}>Fin du tour</button>
-          </div>
-          {renderBoard(bottom)}
-        </section>
-
-        <section className="side side--bottom">
-          {renderHero(bottom)}
-          <div className="hand hand--mine" aria-label="Ta main">
-            {handHidden
-              ? state.players[bottom].hand.map(uid => <CardBack key={uid} size={HAND_SIZE * 0.7} />)
-              : state.players[bottom].hand.filter(uid => uid !== paying?.uid).map(uid => {
-                const playable = !paying && bottom === state.active && (!cannotPlayReason(state, uid) || !cannotImagineReason(state, uid));
-                const classes = [
-                  'hand-card',
-                  playable ? 'is-playable' : '',
-                  paying?.uid === uid ? 'is-paying' : '',
-                  paying && paying.uid !== uid ? 'is-payable' : '',
-                  paying?.chosen.includes(uid) ? 'is-chosen' : '',
-                ].join(' ');
-                return (
-                  <button key={uid} className={classes} {...dragSource(uid, 'hand')} onClick={e => clickHandCard(e, uid)} onContextMenu={e => cardMenu(e, uid)} onMouseEnter={() => inspect(uid)}>
-                    <CardView def={defOf(state, uid)} size={HAND_SIZE} />
-                  </button>
-                );
-              })}
-          </div>
-        </section>
-      </main>
-
-      <aside className="sidebar">
-        <div className="inspect">
-          {inspected ? <CardView def={inspected.def} size={INSPECT_SIZE} stats={inspected.stats} /> : <div className="inspect-empty">Survole une carte pour la voir en grand</div>}
+        {/* Main adverse, face cachée */}
+        <div className="opp-hand">
+          {Array.from({ length: oppHand }, (_, i) => {
+            const k = i - (oppHand - 1) / 2;
+            return <div key={i} style={{ position: 'absolute', left: 209 + k * 58, transform: `rotate(${-k * 5}deg)`, transformOrigin: '50% -60%' }}><CardBack size={82} label="" /></div>;
+          })}
         </div>
-        <GameLog state={state} />
-        <div className="sidebar-actions">
-          <button className="btn btn-small" onClick={onQuit}>Quitter la partie</button>
+
+        {side(top, 0)}
+        {side(viewer, 1)}
+
+        {/* Main du joueur en bas */}
+        <div className="hand">
+          {handCards.map((uid, i) => {
+            const k = i - (handCards.length - 1) / 2;
+            const playable = !handHidden && !handDiscard && !cannotPlayReason(state, uid);
+            const chosen = handDiscard?.includes(uid);
+            return (
+              <div key={uid} className={`hand-card${playable ? ' is-playable' : ''}${chosen ? ' is-chosen' : ''}`}
+                style={{ left: 450 - HAND_SIZE / 2 + k * spacing, transform: `rotate(${k * 4}deg) translateY(${Math.abs(k) * 7}px)` }}
+                onClick={() => clickHand(uid)}
+                onContextMenu={e => !handHidden && cardMenu(e, uid)}
+                {...(handHidden ? {} : hoverProps(uid))}
+                {...dragSource(uid, 'hand', !handHidden && !handDiscard && canAct && !cannotPlayReason(state, uid))}
+              >
+                {handHidden ? <CardBack size={HAND_SIZE} /> : <CardView def={defOf(state, uid)} size={HAND_SIZE} />}
+              </div>
+            );
+          })}
         </div>
-      </aside>
 
-      {toast && <div className="toast" role="status">{toast}</div>}
-      {menu && <ContextMenu {...menu} onClose={() => setMenu(null)} />}
+        {/* Fin du tour, réaction, infos */}
+        {state.phase === 'playing' && !state.pending && (
+          <button className="reactBtn" onClick={() => { setReactor(r => !r); setSelected(null); }}>
+            {reactor ? 'Fin de la réaction' : 'Réaction adverse'}
+          </button>
+        )}
+        <button className={`endTurn${myTurn && manaAvailable(state, viewer) === 0 ? ' is-done' : ''}`} disabled={!myTurn || !canAct} onClick={endTurn}>
+          FIN<br />DU TOUR
+        </button>
+        <div className="turnInfo">TOUR {state.turn}<br />{state.players[state.active].name}</div>
+        <div className="topBtns">
+          <button onClick={undo} title="Annuler la dernière action (Ctrl+Z)">Annuler</button>
+          <button onClick={onQuit}>Quitter</button>
+        </div>
 
-      {discardOf !== null && (
-        <div className="overlay" onClick={() => setDiscardOf(null)}>
-          <div className="dialog" onClick={e => e.stopPropagation()}>
-            <h2>Défausse de {state.players[discardOf].name} ({state.players[discardOf].discard.length})</h2>
+        {hint && <div className="hint">{hint}</div>}
+
+        {hover && !menu && (
+          <div className="zoom">
+            <CardView def={hover.def} size={ZOOM_SIZE} stats={hover.stats} />
+            {hover.note && <div className="zoom-info">{hover.note}</div>}
+          </div>
+        )}
+
+        {toast && <div className="toast">{toast}</div>}
+      </div>
+
+      {menu && <ContextMenu x={menu.x} y={menu.y} items={menu.items} onClose={() => setMenu(null)} />}
+
+      {/* Interception : le défenseur décide */}
+      {state.pending && !needsPass && (
+        <div className="overlay">
+          <div className="dialog">
+            <h2>{state.players[state.pending.defender].name} : intercepter ?</h2>
+            <p className="dialog-hint">
+              {state.pending.attacker === HERO_ATTACKER ? `Le Héros de ${state.players[state.active].name}` : defOf(state, state.pending.attacker).name} attaque ton Héros.
+              Une carte avec Interception peut s’engager pour prendre l’attaque (et répliquer).
+            </p>
             <div className="dialog-cards">
-              {state.players[discardOf].discard.length === 0 && <p>La défausse est vide.</p>}
-              {state.players[discardOf].discard.slice().reverse().map(uid => (
-                <button key={uid} className="hand-card" onContextMenu={e => cardMenu(e, uid)} onMouseEnter={() => inspect(uid)}>
-                  <CardView def={defOf(state, uid)} size={130} />
+              {interceptorsOf(state, state.pending.defender).map(uid => (
+                <button key={uid} className="link" style={{ border: 0, background: 'none', padding: 0, cursor: 'pointer' }} onClick={() => dispatch({ type: 'INTERCEPT', uid })}>
+                  <CardView def={defOf(state, uid)} size={170} stats={statsOf(uid)} />
                 </button>
               ))}
             </div>
-            <p className="dialog-hint">Clic droit sur une carte pour la récupérer.</p>
+            <div className="dialog-buttons">
+              <button className="btn" onClick={() => dispatch({ type: 'INTERCEPT', uid: null })}>Laisser passer</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Mulligan */}
+      {state.phase === 'mulligan' && !needsPass && (
+        <div className="overlay">
+          <div className="dialog">
+            <h2>Mulligan — {me.name}</h2>
+            <p className="dialog-hint">Choisis jusqu’à {RULES.mulliganMax} cartes à changer. Tu en repioches autant, puis elles retournent dans le deck.</p>
+            <div className="dialog-cards">
+              {me.hand.map(uid => {
+                const chosen = mulligan.includes(uid);
+                return (
+                  <button key={uid} style={{ border: 0, background: 'none', padding: 0, cursor: 'pointer', opacity: chosen ? .45 : 1, outline: chosen ? '4px solid #d9574a' : 'none', borderRadius: 12 }}
+                    onClick={() => setMulligan(chosen ? mulligan.filter(u => u !== uid) : mulligan.length < RULES.mulliganMax ? [...mulligan, uid] : mulligan)}>
+                    <CardView def={defOf(state, uid)} size={190} />
+                  </button>
+                );
+              })}
+            </div>
+            <div className="dialog-buttons">
+              <button className="btn btn-primary" onClick={() => dispatch({ type: 'MULLIGAN', player: viewer, uids: mulligan })}>
+                {mulligan.length ? `Changer ${mulligan.length} carte${mulligan.length > 1 ? 's' : ''}` : 'Garder ma main'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Écran « passe l'ordinateur » */}
+      {needsPass && (
+        <div className="overlay overlay--pass">
+          <div className="pass">
+            <p>{state.phase === 'mulligan' ? 'Mulligan' : reactor ? 'Réaction' : `Tour ${state.turn}`}</p>
+            <h2>Au tour de {state.players[viewer].name}</h2>
+            <button className="btn btn-primary" onClick={() => setRevealedFor(viewer)}>Je suis {state.players[viewer].name}</button>
+          </div>
+        </div>
+      )}
+
+      {/* Défausse */}
+      {discardOf !== null && (
+        <div className="overlay" onClick={() => setDiscardOf(null)}>
+          <div className="dialog" onClick={e => e.stopPropagation()}>
+            <h2>Défausse de {state.players[discardOf].name}</h2>
+            <div className="dialog-cards">
+              {state.players[discardOf].discard.length
+                ? state.players[discardOf].discard.map(uid => <div key={uid} onContextMenu={e => cardMenu(e, uid)}><CardView def={defOf(state, uid)} size={150} /></div>)
+                : <p className="dialog-hint">La défausse est vide.</p>}
+            </div>
             <button className="btn" onClick={() => setDiscardOf(null)}>Fermer</button>
           </div>
         </div>
       )}
 
-      {riposteAsk && (
-        <div className="overlay">
-          <div className="dialog">
-            <h2>{state.players[state.cards[riposteAsk.defender].owner].name}, tu es attaqué !</h2>
-            <p className="dialog-hint">
-              {attackerName(riposteAsk.attacker)} ({attackerPower(riposteAsk.attacker)} ATK) attaque {defOf(state, riposteAsk.defender).name} ({attackOf(state, riposteAsk.defender)} ATK, {healthOf(state, riposteAsk.defender)} PV).
-            </p>
-            <div className="dialog-cards">
-              {riposteAsk.attacker === HERO_ATTACKER
-                ? (state.players[state.active].heroDefId ? <CardView def={state.defs[state.players[state.active].heroDefId!]} size={150} /> : <div className="hero-placeholder">Héros</div>)
-                : <CardView def={defOf(state, riposteAsk.attacker)} size={150} stats={statsOf(riposteAsk.attacker)} />}
-              <span className="versus">→</span>
-              <CardView def={defOf(state, riposteAsk.defender)} size={150} stats={statsOf(riposteAsk.defender)} />
-            </div>
-            <div className="dialog-buttons">
-              <button className="btn" onClick={() => setRiposteAsk(null)}>Annuler l’attaque</button>
-              <button className="btn" onClick={() => answerRiposte(false)}>Ne pas répliquer</button>
-              <button className="btn btn-primary" onClick={() => answerRiposte(true)}>Répliquer</button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {trimImagination && (
-        <div className="overlay">
-          <div className="dialog">
-            <h2>Zone Imagination</h2>
-            <p className="dialog-hint">Choisis les {RULES.imaginationLimit} cartes à garder, les autres seront défaussées.</p>
-            <div className="dialog-cards">
-              {state.players[state.active].imagination.map(uid => (
-                <button key={uid} className={`hand-card ${trimImagination.includes(uid) ? 'is-chosen' : 'is-payable'}`} onMouseEnter={() => inspect(uid)}
-                  onClick={() => setTrimImagination(k => (k!.includes(uid) ? k!.filter(u => u !== uid) : k!.length < RULES.imaginationLimit ? [...k!, uid] : k))}>
-                  <CardView def={defOf(state, uid)} size={130} />
-                </button>
-              ))}
-            </div>
-            <div className="dialog-buttons">
-              <button className="btn" onClick={() => setTrimImagination(null)}>Retour</button>
-              <button className="btn btn-primary" disabled={trimImagination.length !== RULES.imaginationLimit}
-                onClick={() => { dispatch({ type: 'END_TURN', keepImagination: trimImagination }); setTrimImagination(null); }}>Garder et finir le tour</button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {handHidden && (
-        <div className="overlay overlay--pass">
-          <div className="pass">
-            <p>Au tour de</p>
-            <h2>{state.players[state.active].name}</h2>
-            <button className="btn btn-primary" onClick={() => setRevealedFor(state.active)}>Afficher ma main</button>
-          </div>
-        </div>
-      )}
-
+      {/* Fin de partie */}
       {state.phase === 'over' && (
         <div className="overlay">
           <div className="dialog dialog--end">
-            <h2>{winner ? `${winner.name} remporte la partie !` : 'Égalité'}</h2>
+            <h2>{state.winner === null ? 'Égalité' : `${state.players[state.winner].name} gagne !`}</h2>
             <p>{state.log[state.log.length - 1]?.text}</p>
             <div className="dialog-buttons">
               <button className="btn" onClick={undo}>Annuler le dernier coup</button>
-              <button className="btn" onClick={onQuit}>Retour au menu</button>
+              <button className="btn" onClick={onQuit}>Menu</button>
               <button className="btn btn-primary" onClick={onRematch}>Revanche</button>
             </div>
           </div>
         </div>
       )}
     </div>
-  );
-}
-
-function GameLog({ state }: { state: GameState }) {
-  const list = useRef<HTMLOListElement>(null);
-  useEffect(() => {
-    list.current?.scrollTo({ top: list.current.scrollHeight });
-  }, [state.log.length]);
-  return (
-    <ol className="log" ref={list}>
-      {state.log.map((entry, i) => (
-        <li key={i} className={`log-${entry.kind} ${entry.player === null ? '' : `log-p${entry.player}`}`}>{entry.text}</li>
-      ))}
-    </ol>
   );
 }
