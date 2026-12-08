@@ -156,7 +156,10 @@ export interface EffectRef {
 export interface Ask {
   player: PlayerIndex;
   prompt: string;
-  kind: 'target' | 'option' | 'cards' | 'confirm';
+  kind: 'target' | 'option' | 'cards' | 'confirm' | 'distribute';
+  /** distribute : blessures à répartir entre les cibles (au plus maxTargets cibles différentes). */
+  amount?: number;
+  maxTargets?: number;
   targets?: Target[];
   options?: { label: string; disabled?: boolean }[];
   cards?: string[];
@@ -164,7 +167,9 @@ export interface Ask {
   max?: number;
   optional?: boolean;
 }
-export type Answer = Target | number | string[] | boolean | null;
+/** Répartition : clé de cible (« h0 », « h1 » ou uid) → nombre de blessures. */
+export interface Allocation { alloc: Record<string, number> }
+export type Answer = Target | number | string[] | boolean | Allocation | null;
 
 export interface Resolving {
   ref: EffectRef;

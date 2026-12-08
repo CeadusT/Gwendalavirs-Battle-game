@@ -41,22 +41,44 @@ export function Menu({ initial, onStart, onOnline, onEditDeck }: Props) {
   const [code, setCode] = useState('');
   const fileInput = useRef<HTMLInputElement>(null);
 
+  // Decks lus, en attente d'un nom (un à la fois).
+  const [naming, setNaming] = useState<DeckList[]>([]);
+  const [newName, setNewName] = useState('');
+  const takenNames = new Set([...DEMO_DECKS, ...imported].map(d => d.name.trim().toLowerCase()));
+  const freeName = (base: string) => {
+    let name = base.trim() || 'Deck importé';
+    for (let n = 2; takenNames.has(name.toLowerCase()); n++) name = `${base.trim() || 'Deck importé'} (${n})`;
+    return name;
+  };
+
   const importFiles = async (files: FileList | null) => {
     if (!files?.length) return;
-    const added: DeckList[] = [];
+    const read: DeckList[] = [];
     const errors: string[] = [];
     for (const file of Array.from(files)) {
       try {
-        added.push(parseDeckFile(JSON.parse(await file.text())));
+        read.push(parseDeckFile(JSON.parse(await file.text())));
       } catch (e) {
         errors.push(`${file.name} : ${e instanceof Error ? e.message : 'fichier illisible.'}`);
       }
     }
-    const next = [...imported.filter(d => !added.some(a => a.name === d.name)), ...added];
-    setImported(next);
-    const storageError = added.length ? saveImportedDecks(next) : null;
-    setMessage([added.length ? `${added.length} deck${added.length > 1 ? 's' : ''} importé${added.length > 1 ? 's' : ''}.` : '', ...errors, storageError ?? ''].filter(Boolean).join(' '));
+    setMessage(errors.length ? errors.join(' ') : null);
+    if (read.length) { setNaming(read); setNewName(freeName(read[0].name)); }
     if (fileInput.current) fileInput.current.value = '';
+  };
+
+  /** Valide le nom du deck en cours d'import : jamais deux decks du même nom. */
+  const confirmName = () => {
+    const name = newName.trim();
+    if (!name) return setMessage('Donne un nom à ce deck.');
+    if (takenNames.has(name.toLowerCase())) return setMessage(`Un deck s’appelle déjà « ${name} » : choisis un autre nom.`);
+    const [deck, ...rest] = naming;
+    const next = [...imported, { ...deck, name }];
+    setImported(next);
+    const storageError = saveImportedDecks(next);
+    setMessage(storageError ?? `Deck « ${name} » importé.`);
+    setNaming(rest);
+    if (rest.length) setNewName(freeName(rest[0].name));
   };
 
   const importImages = async (file: File | undefined) => {
@@ -134,6 +156,23 @@ export function Menu({ initial, onStart, onOnline, onEditDeck }: Props) {
         <input ref={fileInput} type="file" accept=".json,application/json" multiple hidden onChange={e => importFiles(e.target.files)} />
         <input ref={imagesInput} type="file" accept=".json,application/json" hidden onChange={e => importImages(e.target.files?.[0])} />
         {message && <p className="menu-message">{message}</p>}
+        {naming.length > 0 && (
+          <div className="overlay">
+            <div className="dialog">
+              <h2>Nom du deck importé</h2>
+              <p className="dialog-hint">{naming[0].cards.reduce((n, e) => n + e.quantity, 0)} cartes{naming[0].hero ? ` · Héros : ${naming[0].hero.name}` : ''}{naming.length > 1 ? ` · encore ${naming.length - 1} deck${naming.length > 2 ? 's' : ''} après celui-ci` : ''}</p>
+              <label className="field">
+                <span>Nom</span>
+                <input autoFocus value={newName} maxLength={40} onChange={e => setNewName(e.target.value)} onKeyDown={e => e.key === 'Enter' && confirmName()} />
+              </label>
+              {takenNames.has(newName.trim().toLowerCase()) && <p className="menu-message">Ce nom est déjà pris : un autre deck serait écrasé.</p>}
+              <div className="dialog-buttons">
+                <button className="btn" onClick={() => { setNaming(naming.slice(1)); if (naming[1]) setNewName(freeName(naming[1].name)); }}>Ignorer ce deck</button>
+                <button className="btn btn-primary" disabled={!newName.trim() || takenNames.has(newName.trim().toLowerCase())} onClick={confirmName}>Importer</button>
+              </div>
+            </div>
+          </div>
+        )}
         <section className="menu-online">
           <h2>Jouer en ligne</h2>
           <p className="menu-hint">Avec le nom et le deck du joueur 1. L’hôte reçoit un code et le donne à son adversaire, qui le tape ici.</p>

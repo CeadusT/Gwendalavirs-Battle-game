@@ -690,6 +690,15 @@
   visibility: hidden;
 }
 
+/* Petits titres : pas de mot coupé au milieu, au plus 2 lignes qui restent dans le cadre
+   (les légendaires en illustration pleine dépassaient du haut de la carte). */
+.card--small .gw-name {
+  overflow-wrap: normal;
+  word-break: normal;
+  hyphens: manual;
+  max-height: 2.3em;
+}
+
 .card--small .gw-text {
   -webkit-mask-image: linear-gradient(to bottom,#000 70%,transparent);
   mask-image: linear-gradient(to bottom,#000 70%,transparent);
@@ -735,3 +744,11 @@
   background: #120f0b;
 }
 
+
+/* Petites cartes en illustration pleine (souvent les légendaires) : le bandeau du titre est étroit,
+   le nom tient sur une ligne (le nom complet s'affiche au survol). */
+.card--small .gw--full .gw-name {
+  -webkit-line-clamp: 1;
+  max-height: 1.2em;
+  white-space: normal;
+}

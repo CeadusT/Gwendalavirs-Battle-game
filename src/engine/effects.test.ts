@@ -63,6 +63,12 @@ function settle(s: GameState, r: () => number): GameState {
       const n = Math.min(pool.length, (a.min ?? 0) + Math.floor(r() * ((a.max ?? pool.length) - (a.min ?? 0) + 1)));
       value = pool.slice(0, n);
     } else if (a.kind === 'confirm') value = r() < 0.6;
+    else if (a.kind === 'distribute') {
+      const keys = (a.targets ?? []).map(t => (t.kind === 'hero' ? `h${t.player}` : t.uid)).sort(() => r() - 0.5).slice(0, a.maxTargets ?? 99);
+      const alloc: Record<string, number> = {};
+      for (let n = 0; n < (a.amount ?? 0); n++) { const k = keys[Math.floor(r() * keys.length)]; alloc[k] = (alloc[k] ?? 0) + 1; }
+      value = { alloc };
+    }
     const res = applyAction(s, { type: 'CHOOSE', answer: value });
     if (res.error) throw new Error(`Réponse refusée (${res.error}) à « ${a.prompt} » : ${JSON.stringify(value)}`);
     s = res.state;

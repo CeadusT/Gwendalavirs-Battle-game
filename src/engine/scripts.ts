@@ -112,7 +112,7 @@ function sacrificeDagger(c: Ctx, uid: string, bonus = 0) {
   if (!killed) return;
   // Spire paire : Récupération ; Spire impaire : Ricochet.
   if (even) createDagger(c);
-  else if (odd && dealt > remaining) c.hit(c.enemyHero, dealt - remaining, true);
+  else if (odd && dealt > remaining) c.hit(c.enemyHero, dealt - remaining, true, true);
   if (enemyVictim && p.chasseTurn === s.turn) c.draw(1);
 }
 
@@ -284,16 +284,7 @@ const S: Record<string, CardScript> = {
   'custom-1791495026181': { play: c => c.heroAtk(c.at(3) ? 3 : 2) }, // Légende du Guerrier Absolu
   'custom-1791735341359': { manual: 'Provocation n’existe plus : texte à réécrire.' }, // Ours élastique
   'custom-1793452540470': { play: c => c.bounce(c.pickCard('renvoie un permanent que tu contrôles dans ta main.', MY_PERM)) }, // Clan d'ogres
-  'custom-1793556793976': { // Ellana, Fille du Vent (Héros)
-    power: {
-      cost: 0, label: 'Créer ou sacrifier une Dague',
-      run: c => {
-        const pick = c.option('créer ou sacrifier une Dague ?', ['Créer une Dague', 'Sacrifier une Dague'], [false, daggerCount(c.s, c.me) === 0]);
-        if (pick === 0) createDagger(c);
-        else { const d = pickDagger(c, 'quelle Dague sacrifier ?'); if (d) sacrificeDagger(c, d); }
-      },
-    },
-  },
+  'custom-1793556793976': { power: { cost: 1, label: 'Créer une Dague', run: c => createDagger(c) } }, // Ellana, Fille du Vent (Héros)
   'custom-1793563568044': { play: c => { if (c.at(4)) c.tempAtk(c.pickCard('quel personnage adverse perd 1 ATK ?', ENEMY_CHAR), -1); } }, // Informatrice Furtive
   'custom-1793563603212': { // Pas de l'ombre
     play: c => {

@@ -7,6 +7,7 @@ import { GameScreen } from './ui/GameScreen';
 import { DeckEditor } from './ui/DeckEditor';
 import { Lobby } from './ui/Lobby';
 import { loadImportedDecks, saveImportedDecks } from './data/deckStore';
+import { DEMO_DECKS } from './data/demoDecks';
 import { OnlineSession, type Status } from './net/online';
 
 interface OnlineGame {
@@ -70,8 +71,12 @@ export function App() {
         initial={editing}
         onCancel={() => setEditing(undefined)}
         onSave={deck => {
-          const others = loadImportedDecks().filter(d => d.name !== deck.name && d.name !== editing?.name);
-          saveImportedDecks([...others, deck]);
+          // Le deck modifié remplace son ancienne version ; jamais un autre deck du même nom.
+          const others = loadImportedDecks().filter(d => d.name !== editing?.name);
+          const taken = new Set([...DEMO_DECKS, ...others].map(d => d.name.trim().toLowerCase()));
+          let name = deck.name.trim() || 'Nouveau deck';
+          for (let n = 2; taken.has(name.toLowerCase()); n++) name = `${deck.name.trim() || 'Nouveau deck'} (${n})`;
+          saveImportedDecks([...others, { ...deck, name }]);
           setEditing(undefined);
           setMenuKey(k => k + 1);
         }}

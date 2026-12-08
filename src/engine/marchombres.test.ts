@@ -70,22 +70,20 @@ describe('Dagues', () => {
     expect(s.players[0].board.map(u => defOf(s, u).name)).toEqual(['Dague']);
   });
 
-  it('pouvoir d’Ellana : créer une Dague, puis le Sac marchombre la garde en compteur', () => {
+  it('pouvoir d’Ellana (1 volonté) : créer une Dague, que le Sac marchombre peut garder en compteur', () => {
     let s = game([ellana, ellana]);
     s = act(s, { type: 'HERO_POWER', player: 0 });
-    s = choose(s, 0);
     expect(s.players[0].board.map(u => defOf(s, u).name)).toEqual(['Dague']);
     const sac = createToken(s, 0, byId('custom-1796681086878'))!;
     s.players[0].heroPowerTurn = 0;
     s = act(s, { type: 'HERO_POWER', player: 0 });
-    s = choose(s, 0);
     s = choose(s, true); // dans le Sac
     expect(s.cards[sac].counters).toBe(1);
-    // Le compteur se sacrifie comme une Dague.
-    s.players[0].heroPowerTurn = 0;
+    // Le compteur se sacrifie comme une Dague (Apprentie marchombre).
+    const apprentie = createToken(s, 0, byId('ELL-DAG-03'))!;
+    s.cards[apprentie].enteredOnTurn = 0;
     const hp = s.players[1].heroHealth;
-    s = act(s, { type: 'HERO_POWER', player: 0 });
-    s = choose(s, 1);
+    s = act(s, { type: 'ABILITY', uid: apprentie, index: 0 });
     s = choose(s, { kind: 'card', uid: sac });
     s = choose(s, { kind: 'hero', player: 1 });
     expect(s.cards[sac].counters).toBe(0);
@@ -196,5 +194,47 @@ describe('légendaires permanentes', () => {
     s.players[0].tempMana = 0;
     for (const u of s.players[0].mana) s.cards[u].exhausted = false;
     expect(manaAvailable(s, 0)).toBe(3);
+  });
+});
+
+describe('répartition et réponses', () => {
+  it('Orage fulminant : répartition validée (total exact, 2 cibles au plus)', () => {
+    let s = game([ellana, ellana], [byId('proto-ewilan-v1-orage-camille')]);
+    const a1 = enemyChar(s, 1, 5), a2 = enemyChar(s, 1, 5), a3 = enemyChar(s, 1, 5);
+    const orage = s.players[0].deck.find(u => defOf(s, u).id === 'proto-ewilan-v1-orage-camille')!;
+    s = act(s, { type: 'MOVE', uid: orage, to: 'hand' });
+    s = act(s, { type: 'PLAY_CARD', uid: orage });
+    expect(s.resolving?.ask.kind).toBe('distribute');
+    const amount = s.resolving!.ask.amount!;
+    expect(applyAction(s, { type: 'CHOOSE', answer: { alloc: { [a1]: 1, [a2]: 1, [a3]: 1 } } }).error).toBeTruthy(); // trop de blessures / de cibles
+    expect(applyAction(s, { type: 'CHOOSE', answer: { alloc: { [a1]: 1 } } }).error).toBeTruthy();
+    s = choose(s, { alloc: { [a1]: amount - 1, h1: 1 } });
+    expect(s.cards[a1].damage).toBe(amount - 1);
+    expect(s.players[1].heroHealth).toBe(s.players[1].heroMaxHealth - 1);
+  });
+
+  it('Rapide : on répond à une instance de blessures d’un effet (Point faible → Sixième sens)', () => {
+    let s = game([ellana, ellana], [byId('ELL-DAG-05'), byName('Sixième sens')]);
+    const sens = s.players[1].deck.find(u => defOf(s, u).name === 'Sixième sens')!;
+    s = act(s, { type: 'MOVE', uid: sens, to: 'hand' });
+    const pf = s.players[0].deck.find(u => defOf(s, u).id === 'ELL-DAG-05')!;
+    s = act(s, { type: 'MOVE', uid: pf, to: 'hand' });
+    s = act(s, { type: 'PLAY_CARD', uid: pf });
+    s = choose(s, { kind: 'hero', player: 1 });
+    // Le défenseur a une carte rapide : la question lui est posée.
+    expect(s.resolving?.ask.player).toBe(1);
+    expect(s.resolving?.ask.cards).toContain(sens);
+    s = choose(s, [sens]);
+    if (s.resolving) s = choose(s, null); // plus rien à jouer
+    expect(s.players[1].heroHealth).toBe(s.players[1].heroMaxHealth);
+    expect(s.cards[sens].zone).toBe('discard');
+  });
+
+  it('Spire 6 : les cartes de la main attendent l’Ultime', () => {
+    let s = game([ellana, ellana], [byId('ELL-DAG-05'), byId('custom-1791474125996')]); // + une légendaire (Tonnerre de Zeus)
+    const pf = s.players[0].deck.find(u => defOf(s, u).id === 'ELL-DAG-05')!;
+    s = act(s, { type: 'MOVE', uid: pf, to: 'hand' });
+    s.players[0].spire = 6;
+    expect(applyAction(s, { type: 'PLAY_CARD', uid: pf }).error).toMatch(/Ultime/);
   });
 });

@@ -14,7 +14,7 @@ import {
   heroAttackOf, heroHasReach, isAlly, isSummoningSick, log, manaAvailable, moveTo, newCardInstance, other, payMana, resetCard, spireLocked, endGame,
   destroyCard, weaponsOf, createToken,
 } from './core';
-import { abilityReason, answer, drive, extraPlayReason, heroPowerOf, pushEffect, putIntoPlay, scriptOf } from './effects';
+import { abilityReason, answer, drive, extraPlayReason, heroPowerOf, pushEffect, putIntoPlay, quickPlayable, scriptOf } from './effects';
 
 export {
   attackOf, categoryOf, defOf, faceDownLegends, hasKeyword, healthOf, heroAttackOf, heroDefOf, isAlly, isSummoningSick, manaAvailable, manaTotal, other,
@@ -44,6 +44,10 @@ export function cannotPlayReason(state: GameState, uid: string): string | null {
   const permanent = categoryOf(def) !== 'drawing' || keywords.includes('Éternel');
   if (categoryOf(def) !== 'drawing' && player.board.length >= RULES.boardSlots) return `Ton terrain est plein (${RULES.boardSlots} emplacements).`;
   if (permanent && def.unique && player.board.some(u => state.cards[u].defId === card.defId)) return `${def.name} est unique : un exemplaire est déjà sur le terrain.`;
+  // Spire 6 : l'Ultime d'abord (les cartes de la main attendent).
+  if (card.owner === state.active && player.spire >= RULES.ultimateSpire && player.mana.some(u => !cannotUltimateReason(state, u))) {
+    return `Spire ${RULES.ultimateSpire} : joue d’abord un Ultime (tes légendaires brillent).`;
+  }
   const cost = costOf(state, uid);
   if (cost > manaAvailable(state, card.owner)) return `Pas assez de volonté : il faut ${cost}, il t’en reste ${manaAvailable(state, card.owner)}.`;
   return extraPlayReason(state, uid);
@@ -83,15 +87,7 @@ export function cannotTargetReason(state: GameState, target: Target): string | n
 }
 
 /** Le joueur a-t-il une carte rapide jouable maintenant (pour ouvrir une fenêtre de réponse) ? */
-export function canRespond(state: GameState, player: PlayerIndex): boolean {
-  const p = state.players[player];
-  return p.hand.some(uid => {
-    const def = defOf(state, uid);
-    if (!isQuick(def) || costOf(state, uid) > manaAvailable(state, player)) return false;
-    if (categoryOf(def) !== 'drawing' && p.board.length >= RULES.boardSlots) return false;
-    return !extraPlayReason(state, uid);
-  });
-}
+export const canRespond = (state: GameState, player: PlayerIndex) => quickPlayable(state, player).length > 0;
 
 /** Note une carte jouée (historique et mise en avant à l'écran). */
 function record(state: GameState, player: PlayerIndex, defId: string | null, how: 'card' | 'ultimate' | 'power') {
@@ -283,9 +279,8 @@ function applyRaw(previous: GameState, action: Action): ActionResult {
         const added = state.queue.splice(before);
         for (const ref of added) ref.response = true;
         state.queue.unshift(...added);
-      } else if (card.owner === state.active && categoryOf(def) === 'drawing' && canRespond(state, other(card.owner))) {
-        state.pending = { kind: 'respond', defender: other(card.owner), uid: action.uid };
       }
+      // Les réponses aux blessures des effets se proposent au moment des blessures (effects.ts).
       return { state };
     }
 
@@ -415,7 +410,6 @@ function applyRaw(previous: GameState, action: Action): ActionResult {
         createToken(state, card.owner, { ...ultDef, id: `${ultDef.id}-copie` }, cardKeywords(ultDef, spire));
       }
       pushEffect(state, { kind: 'ultimate', player: card.owner, uid: action.uid, defId: card.defId, spire });
-      if (categoryOf(defOf(state, action.uid)) === 'drawing' && canRespond(state, other(card.owner))) state.pending = { kind: 'respond', defender: other(card.owner), uid: action.uid };
       return { state };
     }
 

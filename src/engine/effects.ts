@@ -15,7 +15,7 @@ import {
   gainTempMana, hasKeyword, healHero, healthOf, heroDefOf, hooks, isAlly, log, manaAvailable, moveTo, other, payMana, setSpire, untilMyNextTurn, checkDeaths, enterBoard,
   type GameEvent,
 } from './core';
-import { activeText, cardKeywords, isLegendDef, plainText } from './keywords';
+import { activeText, cardKeywords, isLegendDef, isQuick, plainText } from './keywords';
 import { RULES } from './rules';
 import { SCRIPTS_BY_ID, SCRIPTS_BY_NAME, type CardScript } from './scripts';
 import { tokenDef } from './tokens';
@@ -51,11 +51,11 @@ export interface TargetFilter {
 }
 
 export class Ctx {
-  private i = 0;
   readonly me: PlayerIndex;
   readonly opp: PlayerIndex;
   readonly spire: number;
-  constructor(public s: GameState, public ref: EffectRef, private answers: Answer[]) {
+  /** cur : position dans les réponses, partagée avec les effets joués en réponse (même suite de réponses). */
+  constructor(public s: GameState, public ref: EffectRef, private answers: Answer[], private cur: { i: number } = { i: 0 }, readonly depth = 0) {
     this.me = ref.player;
     this.opp = other(ref.player);
     this.spire = ref.spire;
@@ -87,7 +87,7 @@ export class Ctx {
 
   /* --- Questions --- */
   ask(a: Ask): Answer {
-    if (this.i < this.answers.length) return this.answers[this.i++];
+    if (this.cur.i < this.answers.length) return this.answers[this.cur.i++];
     throw new NeedAnswer(a);
   }
 
@@ -155,7 +155,7 @@ export class Ctx {
     const targets = this.targets({ ...f, heroes: 'none' });
     if (!targets.length) return null;
     const answer = this.ask({ player, prompt: `${this.name} : ${prompt}`, kind: 'target', targets, optional });
-    const uid = answer && typeof answer === 'object' && !Array.isArray(answer) && answer.kind === 'card' ? answer.uid : null;
+    const uid = answer && typeof answer === 'object' && !Array.isArray(answer) && 'kind' in answer && answer.kind === 'card' ? answer.uid : null;
     if (player === this.me && uid) this.payParade({ kind: 'card', uid });
     return uid;
   }
@@ -178,8 +178,14 @@ export class Ctx {
   /* --- Blessures --- */
 
   /** Inflige des blessures ; un Dessin qui vise le Héros adverse peut être intercepté. */
-  hit(target: Target | null, amount: number, noIntercept = false): number {
+  hit(target: Target | null, amount: number, noIntercept = false, noRespond = false): number {
     if (!target || amount <= 0) return 0;
+    // Rapide : le joueur visé peut répondre à toute instance de blessures.
+    const victim = target.kind === 'hero' ? target.player : this.s.cards[target.uid]?.owner;
+    if (!noRespond && victim !== undefined) {
+      this.offerResponse(victim, `${amount} blessure${amount > 1 ? 's' : ''} sur ${target.kind === 'hero' ? 'ton Héros' : this.cardName(target.uid)}`);
+      if (target.kind === 'card' && this.s.cards[target.uid]?.zone !== 'board') return 0;
+    }
     let t = target;
     if (t.kind === 'hero' && t.player === this.opp && this.fromDrawing && !noIntercept) {
       const interceptors = this.board(this.opp).filter(u => hasKeyword(this.s, u, 'Interception') && !this.s.cards[u].exhausted && isAlly(this.s, u));
@@ -208,22 +214,49 @@ export class Ctx {
 
   /** Blessures réparties : chaque blessure à une cible, au plus maxTargets cibles différentes. */
   split(amount: number, maxTargets: number, f: TargetFilter = {}) {
-    const chosen: Target[] = [];
+    const targets = this.targets(f);
+    if (!targets.length || amount <= 0) return;
     const key = (t: Target) => (t.kind === 'hero' ? `h${t.player}` : t.uid);
-    for (let n = 0; n < amount; n++) {
-      const all = this.targets(f);
-      const allowed = chosen.length >= maxTargets ? all.filter(t => chosen.some(c => key(c) === key(t))) : all;
-      if (!allowed.length) break;
-      const answer = this.ask({ player: this.me, prompt: `${this.name} : blessure ${n + 1} / ${amount} — quelle cible ?`, kind: 'target', targets: allowed });
-      const target = answer && typeof answer === 'object' && !Array.isArray(answer) ? answer as Target : null;
-      if (!target) break;
-      if (!chosen.some(c => key(c) === key(target))) chosen.push(target);
-      this.hit(target, 1);
+    const answer = this.ask({ player: this.me, prompt: `${this.name} : répartis ${amount} blessure${amount > 1 ? 's' : ''}${maxTargets < 99 ? ` entre ${maxTargets} cibles au plus` : ''}.`, kind: 'distribute', targets, amount, maxTargets });
+    const alloc = answer && typeof answer === 'object' && 'alloc' in answer ? answer.alloc : {};
+    const chosen = targets.filter(t => (alloc[key(t)] ?? 0) > 0);
+    // Une seule fenêtre de réponse pour toute la répartition.
+    if (chosen.some(t => (t.kind === 'hero' ? t.player : this.s.cards[t.uid].owner) === this.opp)) this.offerResponse(this.opp, `${amount} blessures réparties`);
+    for (const t of chosen) if (t.kind === 'hero' || this.s.cards[t.uid]?.zone === 'board') this.hit(t, alloc[key(t)], false, true);
+  }
+
+  /** Fenêtre de réponse dans un effet : le joueur visé peut jouer ses cartes rapides avant les blessures. */
+  offerResponse(defender: PlayerIndex, what: string) {
+    if (defender === this.me || this.depth > 0) return;
+    for (let n = 0; n < 6; n++) {
+      const cards = quickPlayable(this.s, defender);
+      if (!cards.length) return;
+      const answer = this.ask({ player: defender, prompt: `${this.name} : ${what}. Répondre avec une carte rapide ?`, kind: 'cards', cards, min: 0, max: 1, optional: true });
+      const uid = Array.isArray(answer) ? answer[0] : undefined;
+      if (!uid) return;
+      this.playResponse(defender, uid);
+    }
+  }
+
+  /** Joue une carte rapide en réponse, tout de suite (son effet se résout avant les blessures). */
+  private playResponse(player: PlayerIndex, uid: string) {
+    const s = this.s;
+    const def = defOf(s, uid);
+    payMana(s, player, costOf(s, uid));
+    log(s, player, 'play', `${s.players[player].name} répond avec ${def.name}.`);
+    const played = s.played ?? [];
+    s.played = [...played.slice(-39), { n: (played[played.length - 1]?.n ?? 0) + 1, player, defId: s.cards[uid].defId, turn: s.turn, how: 'card' }];
+    const before = s.queue.length;
+    putIntoPlay(s, uid);
+    for (const ref of s.queue.splice(before)) {
+      const script = scriptOf(ref.defId ? s.defs[ref.defId] : null);
+      script?.play?.(new Ctx(s, ref, this.answers, this.cur, this.depth + 1));
     }
   }
 
   /** Blessures à tous (sans ciblage : pas d'interception). */
   hitAll(amount: number, opts: { heroes?: boolean; allies?: boolean; permanents?: boolean; exhaustedOnly?: boolean } = {}) {
+    this.offerResponse(this.opp, `${amount} blessure${amount > 1 ? 's' : ''} à tout le monde`);
     if (opts.heroes) for (const p of [this.opp, this.me]) dealDamage(this.s, { kind: 'hero', player: p }, amount, { by: this.me, source: this.uid, reason: this.name });
     for (const p of [this.opp, this.me]) {
       for (const uid of this.board(p)) {
@@ -358,6 +391,14 @@ export function answer(state: GameState, value: Answer): { state: GameState; err
     if (typeof value !== 'object' || Array.isArray(value) || !a.targets?.some(t => key(t) === key(value as Target))) return { state, error: 'Cible invalide.' };
   } else if (a.kind === 'option') {
     if (typeof value !== 'number' || !a.options?.[value] || a.options[value].disabled) return { state, error: 'Choix invalide.' };
+  } else if (a.kind === 'distribute') {
+    if (typeof value !== 'object' || !('alloc' in value)) return { state, error: 'Répartition invalide.' };
+    const keys = new Set((a.targets ?? []).map(key));
+    const entries = Object.entries(value.alloc).filter(([, n]) => n > 0);
+    const total = entries.reduce((n, [, v]) => n + v, 0);
+    if (entries.some(([k, n]) => !keys.has(k) || !Number.isInteger(n))) return { state, error: 'Cible invalide.' };
+    if (entries.length > (a.maxTargets ?? 99)) return { state, error: `${a.maxTargets} cibles au plus.` };
+    if (total !== a.amount) return { state, error: `Répartis exactement ${a.amount} blessure${(a.amount ?? 0) > 1 ? 's' : ''} (${total} pour l’instant).` };
   } else if (a.kind === 'cards') {
     if (!Array.isArray(value) || value.length < (a.min ?? 0) || value.length > (a.max ?? Infinity) || value.some(u => !a.cards?.includes(u))) return { state, error: `Choisis entre ${a.min} et ${a.max} carte(s).` };
   }
@@ -474,6 +515,17 @@ export function abilityReason(state: GameState, uid: string, index: number): str
 }
 
 export const playCostOf = (state: GameState, uid: string) => costOf(state, uid);
+
+/** Cartes rapides que le joueur peut jouer maintenant (volonté, place sur le terrain, conditions). */
+export function quickPlayable(state: GameState, player: PlayerIndex): string[] {
+  const p = state.players[player];
+  return p.hand.filter(uid => {
+    const def = defOf(state, uid);
+    if (!isQuick(def) || costOf(state, uid) > manaAvailable(state, player)) return false;
+    if (categoryOf(def) !== 'drawing' && p.board.length >= RULES.boardSlots) return false;
+    return !scriptOf(def)?.canPlay?.(state, uid);
+  });
+}
 export const extraPlayReason = (state: GameState, uid: string) => scriptOf(defOf(state, uid))?.canPlay?.(state, uid) ?? null;
 export const isAutomated = (def: CardDef) => !!scriptOf(def) && !scriptOf(def)?.manual;
 export const manualNote = (def: CardDef) => scriptOf(def)?.manual ?? null;

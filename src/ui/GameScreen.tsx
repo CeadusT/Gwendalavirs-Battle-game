@@ -34,7 +34,7 @@ const STAGE_H = 1080;
 const BOARD_SIZE = 112;
 const HAND_SIZE = 120;
 const LEG_SIZE = 88;
-const ZOOM_SIZE = 300;
+const ZOOM_SIZE = 420;
 const HISTORY_LIMIT = 100;
 
 /* Positions sur la scène (maquette validée) : [joueur du haut, joueur du bas]. */
@@ -44,7 +44,7 @@ const POS = {
   spire: [96, 600],
   legs: [84, 842],
   legsTitle: [216, 820],
-  pile: [150, 770],
+  pile: [104, 756],
 } as const;
 
 type DragFrom = 'hand' | 'board' | 'hero';
@@ -74,6 +74,8 @@ export function GameScreen({ initial, hotseat: localHotseat, onRematch, onQuit, 
   const [revealedFor, setRevealedFor] = useState<PlayerIndex | null>(null);
   const [scale, setScale] = useState(1);
   const [picked, setPicked] = useState<string[]>([]);
+  // Répartition des blessures en cours (Orage fulminant…) : cible → blessures.
+  const [alloc, setAlloc] = useState<Record<string, number>>({});
   const [showHistory, setShowHistory] = useState(false);
   // Carte jouée par l'adversaire, montrée au milieu quelques secondes.
   const [showcase, setShowcase] = useState<PlayedEntry | null>(null);
@@ -110,8 +112,30 @@ export function GameScreen({ initial, hotseat: localHotseat, onRematch, onQuit, 
   const myTurn = viewer === state.active && !reactor && state.phase === 'playing';
   const canAct = !needsPass && state.phase === 'playing' && !state.pending && !ask;
   const targetKey = (t: Target) => (t.kind === 'hero' ? `h${t.player}` : t.uid);
-  const askTargets = new Set(ask?.kind === 'target' && !needsPass && myAsk ? (ask.targets ?? []).map(targetKey) : []);
-  const choose = (value: Answer) => { if (dispatch({ type: 'CHOOSE', answer: value })) setPicked([]); };
+  const askTargets = new Set((ask?.kind === 'target' || ask?.kind === 'distribute') && !needsPass && myAsk ? (ask.targets ?? []).map(targetKey) : []);
+  const allocTotal = Object.values(alloc).reduce((n, v) => n + v, 0);
+  /** Clic sur une cible en surbrillance : la choisir, ou (répartition) lui ajouter 1 blessure. */
+  const pickTarget = (t: Target) => {
+    if (ask?.kind !== 'distribute') return choose(t);
+    const k = targetKey(t);
+    if (allocTotal >= (ask.amount ?? 0)) return showToast('Toutes les blessures sont réparties : clic droit sur une cible pour en retirer.');
+    if (!alloc[k] && Object.keys(alloc).length >= (ask.maxTargets ?? 99)) return showToast(`${ask.maxTargets} cibles au plus.`);
+    setAlloc(a => ({ ...a, [k]: (a[k] ?? 0) + 1 }));
+  };
+  /** Clic droit pendant une répartition : retire 1 blessure de cette cible. */
+  const unpickTarget = (e: ReactMouseEvent, t: Target) => {
+    if (ask?.kind !== 'distribute' || !askTargets.has(targetKey(t))) return false;
+    e.preventDefault();
+    e.stopPropagation();
+    const k = targetKey(t);
+    setAlloc(a => { const n = { ...a }; if ((n[k] ?? 0) > 1) n[k] -= 1; else delete n[k]; return n; });
+    return true;
+  };
+  const allocBadge = (k: string) => (alloc[k] ? <div className="alloc-badge">+{alloc[k]}</div> : null);
+  const choose = (value: Answer) => { if (dispatch({ type: 'CHOOSE', answer: value })) { setPicked([]); setAlloc({}); } };
+
+  // Nouvelle question : la répartition repart de zéro.
+  useEffect(() => { setAlloc({}); }, [state.resolving?.ask]);
 
   // Mise en avant des cartes jouées par l'adversaire.
   useEffect(() => {
@@ -359,7 +383,7 @@ export function GameScreen({ initial, hotseat: localHotseat, onRematch, onQuit, 
 
   const clickHand = (uid: string) => {
     if (needsPass) return;
-    if (askTargets.has(uid)) return choose({ kind: 'card', uid });
+    if (askTargets.has(uid)) return pickTarget({ kind: 'card', uid });
     if (handDiscard) {
       setHandDiscard(handDiscard.includes(uid) ? handDiscard.filter(u => u !== uid) : [...handDiscard, uid]);
       return;
@@ -435,28 +459,31 @@ export function GameScreen({ initial, hotseat: localHotseat, onRematch, onQuit, 
         <div className="spire" style={{ top: POS.spire[pos] }}>
           <h5>{mine ? 'Ta Spire' : 'Spire adverse'}</h5>
           {Array.from({ length: RULES.spireMax - RULES.spireMin + 1 }, (_, i) => i + RULES.spireMin).map(i => (
-            <div key={i} className={`spire-step${i < p.spire ? ' is-done' : ''}${i === p.spire ? ' is-now' : ''}${i === RULES.ultimateSpire ? ' is-ult' : ''}${p.lockedTier && p.lockedTier.until >= state.turn && p.lockedTier.level === i ? ' is-locked' : ''}`}
+            <div key={i} className={`spire-step${i <= 2 ? ' is-low' : i < RULES.ultimateSpire ? ' is-high' : ''}${i < p.spire ? ' is-done' : ''}${i === p.spire ? ' is-now' : ''}${i === RULES.ultimateSpire ? ' is-ult' : ''}${p.lockedTier && p.lockedTier.until >= state.turn && p.lockedTier.level === i ? ' is-locked' : ''}`}
               title={p.lockedTier && p.lockedTier.until >= state.turn && p.lockedTier.level === i ? 'Spire verrouillée : à ce niveau, les effets « ➔ Spire » de ce joueur ne marchent pas.' : undefined}>
-              {i === RULES.ultimateSpire ? `${i} ✦` : i}{p.lockedTier && p.lockedTier.until >= state.turn && p.lockedTier.level === i ? ' 🔒' : ''}
+              <b>{i === RULES.ultimateSpire ? `${i} ✦` : i}{p.lockedTier && p.lockedTier.until >= state.turn && p.lockedTier.level === i ? ' 🔒' : ''}</b>
+              <small>{i <= 2 ? 'Basse' : i < RULES.ultimateSpire ? 'Haute' : 'Ultime'}</small>
             </div>
           ))}
         </div>
 
         {/* Héros */}
-        <div className="heroWrap" style={{ top: POS.hero[pos] }}>
+        <div className={`heroWrap${player === state.active && state.phase === 'playing' ? ' is-active' : ''}`} style={{ top: POS.hero[pos] }}>
+          {player === state.active && state.phase === 'playing' && <div className="turn-flag">{mine ? 'À toi de jouer' : `Au tour de ${p.name}`}</div>}
           <div className="hero-name">{heroDef?.name ?? p.name}<br /><small style={{ fontSize: 13, opacity: .8 }}>{p.name}</small></div>
           <div
             data-hit={`h${player}`}
             className={`portrait${shaking.has(`h${player}`) ? ' is-hit' : ''}${p.heroExhausted ? ' is-tapped' : ''}${selected === HERO_ATTACKER && mine ? ' is-selected' : ''}${heroTargetable ? ' is-target' : ''}${askTargets.has(`h${player}`) ? ' is-choice' : ''}`}
             style={heroStyle}
-            onClick={() => (askTargets.has(`h${player}`) ? choose({ kind: 'hero', player }) : mine ? select(HERO_ATTACKER) : heroTargetable && attack({ kind: 'hero', player }))}
-            onContextMenu={e => heroMenu(e, player)}
+            onClick={() => (askTargets.has(`h${player}`) ? pickTarget({ kind: 'hero', player }) : mine ? select(HERO_ATTACKER) : heroTargetable && attack({ kind: 'hero', player }))}
+            onContextMenu={e => unpickTarget(e, { kind: 'hero', player }) || heroMenu(e, player)}
             onMouseEnter={() => heroDef && !drag && setHover({ def: heroDef, note: `PV ${p.heroHealth} / ${p.heroMaxHealth}${p.shields ? ` · ${p.shields} bouclier${p.shields > 1 ? 's' : ''}` : ''}` })}
             onMouseLeave={() => setHover(null)}
             {...(mine ? dragSource(HERO_ATTACKER, 'hero', heroCanAttack && canAct) : dropTarget(d => isAttackDrag(d) && enemyOfActive, uid => attack({ kind: 'hero', player }, uid)))}
           >
             {!heroImage && <div className="portrait-noArt" />}
           </div>
+          {allocBadge(`h${player}`)}
           {p.shields > 0 && <div className="hero-shield" title="Boucliers">{p.shields}</div>}
           {heroAttackOf(state, player) > 0 && <div className="hero-atk" title="ATK du Héros">{heroAttackOf(state, player)}</div>}
           <div className="hero-hp" title="Points de vie">{p.heroHealth}</div>
@@ -476,13 +503,13 @@ export function GameScreen({ initial, hotseat: localHotseat, onRematch, onQuit, 
         <div className="legs-title" style={{ top: POS.legsTitle[pos] }}>
           {mine ? 'Tes légendaires' : 'Légendaires adverses'} · volonté {manaAvailable(state, player)}/{manaTotal(state, player)}
         </div>
-        <div className="legs" style={{ top: POS.legs[pos] }}>
+        <div className={`legs${mine && mustUltimate ? ' is-must' : ''}`} style={{ top: POS.legs[pos] }}>
           {p.mana.map(uid => {
             const card = state.cards[uid];
             const ultReady = mine && !cannotUltimateReason(state, uid);
             return (
               <div key={uid} className={`leg${card.exhausted ? ' is-tapped' : ''}${ultReady ? ' is-ultimate' : ''}${askTargets.has(uid) ? ' is-choice' : ''}`}
-                onClick={e => (askTargets.has(uid) ? choose({ kind: 'card', uid }) : cardMenu(e, uid))} onContextMenu={e => cardMenu(e, uid)} {...(card.flipped ? {} : hoverProps(uid))}>
+                onClick={e => (askTargets.has(uid) ? pickTarget({ kind: 'card', uid }) : cardMenu(e, uid))} onContextMenu={e => unpickTarget(e, { kind: 'card', uid }) || cardMenu(e, uid)} {...(card.flipped ? {} : hoverProps(uid))}>
                 {card.flipped ? <CardBack size={LEG_SIZE} label="✦" /> : <CardView def={defOf(state, uid)} size={LEG_SIZE} />}
               </div>
             );
@@ -506,12 +533,13 @@ export function GameScreen({ initial, hotseat: localHotseat, onRematch, onQuit, 
             ].filter(Boolean).join(' ');
             return (
               <div key={uid} className={cls} data-hit={uid}
-                onClick={e => (askTargets.has(uid) ? choose({ kind: 'card', uid }) : mine ? select(uid, e) : attackable ? attack({ kind: 'card', uid }) : selected && showToast(cannotTargetReason(state, { kind: 'card', uid }) ?? ''))}
-                onContextMenu={e => cardMenu(e, uid)}
+                onClick={e => (askTargets.has(uid) ? pickTarget({ kind: 'card', uid }) : mine ? select(uid, e) : attackable ? attack({ kind: 'card', uid }) : selected && showToast(cannotTargetReason(state, { kind: 'card', uid }) ?? ''))}
+                onContextMenu={e => unpickTarget(e, { kind: 'card', uid }) || cardMenu(e, uid)}
                 {...hoverProps(uid)}
                 {...(mine ? dragSource(uid, 'board', ready) : dropTarget(d => isAttackDrag(d), att => attack({ kind: 'card', uid }, att)))}
               >
                 <CardView def={defOf(state, uid)} size={BOARD_SIZE} stats={statsOf(uid)} />
+                {allocBadge(uid)}
               </div>
             );
           })}
@@ -668,7 +696,14 @@ export function GameScreen({ initial, hotseat: localHotseat, onRematch, onQuit, 
                 </>
               );
             })()}
+            {ask.kind === 'distribute' && (
+              <div className="ask-sub">Clic sur une cible : +1 blessure · clic droit : −1. <b>{allocTotal} / {ask.amount}</b> réparties{(ask.maxTargets ?? 99) < 99 ? `, ${ask.maxTargets} cibles au plus` : ''}.</div>
+            )}
             <div className="ask-buttons">
+              {ask.kind === 'distribute' && <>
+                <button className="btn btn-primary" disabled={allocTotal !== ask.amount} onClick={() => choose({ alloc })}>Valider</button>
+                <button className="btn" disabled={!allocTotal} onClick={() => setAlloc({})}>Tout retirer</button>
+              </>}
               {ask.kind === 'option' && (ask.options ?? []).map((o, i) => (
                 <button key={i} className="btn btn-primary" disabled={o.disabled} onClick={() => choose(i)}>{o.label}</button>
               ))}
@@ -713,7 +748,7 @@ export function GameScreen({ initial, hotseat: localHotseat, onRematch, onQuit, 
             </div>
             <div className="dialog-buttons">
               {ask.optional && <button className="btn" onClick={() => choose(null)}>Passer</button>}
-              <button className="btn btn-primary" disabled={picked.length < (ask.min ?? 0) || picked.length > (ask.max ?? Infinity)} onClick={() => choose(picked)}>Valider</button>
+              <button className="btn btn-primary" disabled={picked.length < Math.max(ask.min ?? 0, ask.optional ? 1 : 0) || picked.length > (ask.max ?? Infinity)} onClick={() => choose(picked)}>{ask.optional && ask.max === 1 ? 'Jouer cette carte' : 'Valider'}</button>
             </div>
           </div>
         </div>
