@@ -4,7 +4,8 @@ import react from '@vitejs/plugin-react';
 
 // Politique de sécurité ajoutée seulement à la version compilée : en développement,
 // Vite injecte un petit script en ligne (rechargement à chaud) que la CSP bloquerait.
-const CSP = "default-src 'self'; img-src 'self' data: blob: https:; style-src 'self' 'unsafe-inline'; font-src 'self'; script-src 'self'";
+// connect-src : le jeu en ligne joint le service de connexion PeerJS (https/wss).
+const CSP = "default-src 'self'; connect-src 'self' https: wss:; img-src 'self' data: blob: https:; style-src 'self' 'unsafe-inline'; font-src 'self'; script-src 'self'";
 const securityPolicy: Plugin = {
   name: 'gwb-csp',
   apply: 'build',

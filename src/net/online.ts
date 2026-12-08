@@ -79,6 +79,7 @@ export class OnlineSession {
   private guest: { name: string; deck: DeckList } | null = null;
   private closed = false;
   private lastSeen = 0;
+  private watchdog = 0;
   private heartbeat = 0;
   /** Hôte : état de référence de la partie. */
   state: GameState | null = null;
@@ -102,12 +103,19 @@ export class OnlineSession {
     return s;
   }
 
+  /** Sans réponse du service de connexion au bout de 20 s, on prévient au lieu de tourner en boucle. */
+  private startWatchdog(message: string) {
+    window.clearTimeout(this.watchdog);
+    this.watchdog = window.setTimeout(() => this.fail(message), 20000);
+  }
+
   private openHost(tries: number) {
     this.cb.status({ kind: 'connecting' });
+    this.startWatchdog('Le service de connexion ne répond pas. Vérifie ta connexion Internet (ou ton pare-feu / antivirus) et réessaie.');
     const code = newCode();
     const peer = new Peer(PREFIX + code, peerOptions());
     this.peer = peer;
-    peer.on('open', () => this.cb.status({ kind: 'waiting', code }));
+    peer.on('open', () => { window.clearTimeout(this.watchdog); this.cb.status({ kind: 'waiting', code }); });
     peer.on('connection', conn => {
       if (this.conn) { conn.on('open', () => { conn.send({ t: 'error', error: 'Cette partie est déjà complète.' } satisfies Message); setTimeout(() => conn.close(), 500); }); return; }
       this.attach(conn);
@@ -122,6 +130,7 @@ export class OnlineSession {
 
   private openGuest(code: string) {
     this.cb.status({ kind: 'connecting' });
+    this.startWatchdog('Impossible de rejoindre la partie : pas de réponse. Vérifie le code et ta connexion, puis réessaie.');
     if (code.length < 4) return this.fail('Code invalide.');
     const peer = new Peer(peerOptions());
     this.peer = peer;
@@ -133,6 +142,7 @@ export class OnlineSession {
     this.conn = conn;
     conn.on('open', () => {
       // Battement de cœur : sans nouvelles de l'autre pendant 15 s, la connexion est perdue.
+      if (this.role === 'guest') window.clearTimeout(this.watchdog);
       this.lastSeen = Date.now();
       this.heartbeat = window.setInterval(() => {
         this.send({ t: 'ping' });
@@ -204,6 +214,7 @@ export class OnlineSession {
     if (this.closed) return;
     this.closed = true;
     window.clearInterval(this.heartbeat);
+    window.clearTimeout(this.watchdog);
     this.cb.status({ kind: 'closed', reason });
     this.peer?.destroy();
   }

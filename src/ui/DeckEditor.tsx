@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import type { CardDef, DeckList } from '../engine/types';
 import { RULES } from '../engine/rules';
 import { SET1_CARDS, SET1_NAME } from '../data/pool';
+import { loadImportedDecks } from '../data/deckStore';
 import { CardView } from './CardView';
 import { COLORS, isLegendCard } from './cardStyle';
 
@@ -12,6 +13,7 @@ interface Props {
 }
 
 const COPY_LIMIT = 3;
+const SET1_IDS = new Set(SET1_CARDS.map(c => c.id));
 type Filter = 'all' | 'ally' | 'drawing' | 'item' | 'legend' | 'hero';
 const FILTERS: [Filter, string][] = [['all', 'Toutes'], ['ally', 'Personnages'], ['drawing', 'Dessins'], ['item', 'Objets'], ['legend', 'Légendaires'], ['hero', 'Héros']];
 
@@ -26,8 +28,19 @@ const matches = (c: CardDef, f: Filter) =>
 
 /** Éditeur de deck avec les cartes du set livré avec le logiciel. */
 export function DeckEditor({ initial, onSave, onCancel }: Props) {
+  // Cartes proposées : le set livré avec le logiciel, plus toutes celles des decks importés
+  // (cartes récentes du deckbuilder). Le deck modifié garde ses propres versions des cartes.
   // Les Jetons sont créés par des effets : ils ne vont pas dans un deck.
-  const pool = useMemo(() => SET1_CARDS.filter(c => !isToken(c)), []);
+  const pool = useMemo(() => {
+    const all = new Map<string, CardDef>(SET1_CARDS.map(c => [c.id, c]));
+    for (const e of initial?.cards ?? []) all.set(e.card.id, e.card);
+    if (initial?.hero) all.set(initial.hero.id, initial.hero);
+    for (const deck of loadImportedDecks()) {
+      for (const e of deck.cards) if (!all.has(e.card.id)) all.set(e.card.id, e.card);
+      if (deck.hero && !all.has(deck.hero.id)) all.set(deck.hero.id, deck.hero);
+    }
+    return [...all.values()].filter(c => !isToken(c));
+  }, [initial]);
   const byId = useMemo(() => new Map(pool.map(c => [c.id, c])), [pool]);
   const [name, setName] = useState(initial?.name ?? 'Nouveau deck');
   const [heroId, setHeroId] = useState<string | null>(initial?.hero?.id ?? null);
@@ -73,7 +86,7 @@ export function DeckEditor({ initial, onSave, onCancel }: Props) {
     <div className="editor">
       <section className="editor-pool">
         <header className="editor-tools">
-          <h2>{SET1_NAME}</h2>
+          <h2>{pool.some(c => !SET1_IDS.has(c.id)) ? `${SET1_NAME} + cartes importées` : SET1_NAME}</h2>
           <input className="editor-search" placeholder="Rechercher…" value={search} onChange={e => setSearch(e.target.value)} />
           <div className="editor-chips">
             {FILTERS.map(([f, label]) => <button key={f} className={`chip${filter === f ? ' is-on' : ''}`} onClick={() => setFilter(f)}>{label}</button>)}
