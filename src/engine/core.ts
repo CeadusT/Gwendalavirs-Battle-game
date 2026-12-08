@@ -287,8 +287,10 @@ export function dealDamage(state: GameState, target: Target, amount: number, opt
 export function healHero(state: GameState, player: PlayerIndex, amount: number) {
   const p = state.players[player];
   if (p.noHealTurn === state.turn) return log(state, player, 'info', `${p.name} ne peut pas gagner de PV ce tour-ci.`);
-  p.heroHealth += amount;
-  log(state, player, 'play', `${p.name} gagne ${amount} PV (${p.heroHealth}).`);
+  // Pas de soin au-delà des PV de départ.
+  const gained = Math.max(0, Math.min(amount, p.heroMaxHealth - p.heroHealth));
+  p.heroHealth += gained;
+  log(state, player, 'play', gained ? `${p.name} gagne ${gained} PV (${p.heroHealth}).` : `${p.name} a déjà tous ses PV.`);
 }
 
 /** Les Personnages sans PV restants et les armes sans durabilité partent à la défausse. */
@@ -359,7 +361,7 @@ export function gainTempMana(state: GameState, player: PlayerIndex, amount: numb
     p.tempManaTurn = state.turn;
   }
   p.tempMana += amount;
-  log(state, player, 'play', `${p.name} gagne ${amount} mana jusqu’à la fin du tour.`);
+  log(state, player, 'play', `${p.name} gagne ${amount} volonté jusqu’à la fin du tour.`);
 }
 
 /* ---------- Jetons ---------- */

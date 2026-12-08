@@ -124,6 +124,18 @@ export interface PendingIntercept {
   defender: PlayerIndex;
 }
 
+/** Fenêtre de réponse : le défenseur peut jouer des cartes rapides avant une attaque ou un Dessin adverse. */
+export interface PendingRespond {
+  kind: 'respond';
+  defender: PlayerIndex;
+  /** Attaque en attente (sinon : carte adverse jouée, uid). */
+  attack?: { attacker: Attacker; target: Target };
+  uid?: string;
+}
+
+/** Carte jouée (historique et mise en avant). */
+export interface PlayedEntry { n: number; player: PlayerIndex; defId: string; turn: number; how: 'card' | 'ultimate' | 'power' }
+
 /** Effet à résoudre (carte jouée, capacité, déclencheur, pouvoir, Ultime). */
 export interface EffectRef {
   kind: 'play' | 'ability' | 'trigger' | 'power' | 'ultimate';
@@ -136,6 +148,8 @@ export interface EffectRef {
   ability?: number;
   event?: string;
   data?: Record<string, unknown>;
+  /** Effet d'une carte jouée en réponse : il se résout pendant la fenêtre de réponse. */
+  response?: boolean;
 }
 
 /** Question posée à un joueur pendant la résolution d'un effet. */
@@ -167,7 +181,9 @@ export interface GameState {
   phase: 'mulligan' | 'playing' | 'over';
   /** Joueur qui fait son mulligan (phase 'mulligan'). */
   mulliganPlayer: PlayerIndex;
-  pending: PendingIntercept | null;
+  pending: PendingIntercept | PendingRespond | null;
+  /** Cartes jouées, les plus récentes à la fin. */
+  played?: PlayedEntry[];
   /** Effets en attente (déclencheurs) et effet en cours de résolution (question posée). */
   queue: EffectRef[];
   /** Compteur des jetons créés (uids t1, t2…). */
@@ -192,6 +208,8 @@ export type Action =
   | { type: 'ATTACK'; attacker: Attacker; target: Target }
   /** Réponse du défenseur à une attaque sur son Héros : uid de la carte qui intercepte, ou null. */
   | { type: 'INTERCEPT'; uid: string | null }
+  /** Fin de la fenêtre de réponse : le défenseur ne joue (plus) rien. */
+  | { type: 'PASS' }
   /** Engager une carte ou le Héros pour utiliser son effet (l'effet s'applique à la main). */
   | { type: 'TAP'; target: Target; mode: 'use' | 'engage' | 'disengage' }
   /** Réponse à la question posée par l'effet en cours. */

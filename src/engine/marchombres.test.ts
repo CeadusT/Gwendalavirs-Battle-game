@@ -152,3 +152,31 @@ describe('Spires', () => {
     void healthOf;
   });
 });
+
+describe('fenêtre de réponse', () => {
+  it('attaque → le défenseur répond avec Blindage → les blessures sont prévenues', () => {
+    let s = game([ellana, ellana], [byId('custom-1792611948348')]);
+    const blindage = s.players[1].deck.find(u => defOf(s, u).id === 'custom-1792611948348')!;
+    s = act(s, { type: 'MOVE', uid: blindage, to: 'hand' });
+    const attacker = enemyChar(s, 0, 3);
+    s.cards[attacker].enteredOnTurn = 0;
+    s = act(s, { type: 'ATTACK', attacker, target: { kind: 'hero', player: 1 } });
+    expect(s.pending?.kind).toBe('respond');
+    // L'attaquant ne peut rien faire pendant la réponse.
+    expect(applyAction(s, { type: 'END_TURN' }).error).toBeTruthy();
+    s = act(s, { type: 'PLAY_CARD', uid: blindage });
+    expect(s.players[1].prevent).toBeGreaterThanOrEqual(2);
+    s = act(s, { type: 'PASS' });
+    expect(s.pending).toBeNull();
+    expect(s.players[1].heroHealth).toBe(s.players[1].heroMaxHealth);
+  });
+
+  it('pas de fenêtre si le défenseur n’a aucune carte rapide jouable', () => {
+    let s = game([ellana, ellana]);
+    const attacker = enemyChar(s, 0, 3);
+    s.cards[attacker].enteredOnTurn = 0;
+    s = act(s, { type: 'ATTACK', attacker, target: { kind: 'hero', player: 1 } });
+    expect(s.pending).toBeNull();
+    expect(s.players[1].heroHealth).toBe(s.players[1].heroMaxHealth - 1);
+  });
+});

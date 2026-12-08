@@ -34,9 +34,25 @@ function deck(r: () => number, hero: CardDef, extra: CardDef[] = []): DeckList {
 /** Répond au hasard à la question en cours jusqu'à ce que l'effet soit résolu. */
 function settle(s: GameState, r: () => number): GameState {
   let guard = 0;
-  while (s.resolving) {
-    if (++guard > 60) throw new Error(`Effet sans fin : ${s.resolving.ask.prompt}`);
-    const a = s.resolving.ask;
+  while (s.resolving || s.pending) {
+    if (++guard > 80) throw new Error(`Effet sans fin : ${s.resolving?.ask.prompt ?? s.pending?.kind}`);
+    if (!s.resolving && s.pending) {
+      // Fenêtre de réponse : parfois une carte rapide, sinon on passe. Interception : au hasard.
+      const pend = s.pending;
+      if (pend.kind === 'respond') {
+        const quick = s.players[pend.defender].hand.filter(u => !cannotPlayReason(s, u));
+        const res = quick.length && r() < 0.3 ? applyAction(s, { type: 'PLAY_CARD', uid: quick[0] }) : applyAction(s, { type: 'PASS' });
+        if (res.error) throw new Error(`Réponse refusée : ${res.error}`);
+        s = res.state;
+      } else {
+        const opts = [null, ...s.players[pend.defender].board.filter(u => !s.cards[u].exhausted)];
+        const res = applyAction(s, { type: 'INTERCEPT', uid: opts[Math.floor(r() * opts.length)] });
+        s = res.error ? applyAction(s, { type: 'INTERCEPT', uid: null }).state : res.state;
+      }
+      continue;
+    }
+    const ask = s.resolving!;
+    const a = ask.ask;
     let value: Answer = null;
     if (a.kind === 'target' && a.targets?.length && !(a.optional && r() < 0.15)) value = a.targets[Math.floor(r() * a.targets.length)];
     else if (a.kind === 'option') {
@@ -150,14 +166,10 @@ function randomGame(seed: number) {
     for (const uid of [...p.board, ...p.mana]) for (const ab of abilitiesOf(s, uid)) if (!ab.reason) options.push({ type: 'ABILITY', uid, index: ab.index });
     if (!cannotHeroPowerReason(s, me)) options.push({ type: 'HERO_POWER', player: me });
     for (const uid of p.mana) if (!cannotUltimateReason(s, uid)) options.push({ type: 'ULTIMATE', uid });
-    const action = options.length && r() < 0.8 ? options[Math.floor(r() * options.length)] : { type: 'END_TURN' as const, discard: p.hand.slice(6) };
+    const ult = p.mana.find(u => !cannotUltimateReason(s, u));
+    const action: Action = p.spire >= 6 && ult ? { type: 'ULTIMATE', uid: ult }
+      : options.length && r() < 0.8 ? options[Math.floor(r() * options.length)] : { type: 'END_TURN', discard: p.hand.slice(6) };
     s = act(s, action, r);
-    if (s.pending) {
-      const opts = [null, ...(s.players[s.pending.defender].board.filter(u => !s.cards[u].exhausted))];
-      const pick = opts[Math.floor(r() * opts.length)];
-      const res = applyAction(s, { type: 'INTERCEPT', uid: pick });
-      s = settle(res.error ? applyAction(s, { type: 'INTERCEPT', uid: null }).state : res.state, r);
-    }
   }
   return s;
 }

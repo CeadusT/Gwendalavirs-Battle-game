@@ -1,9 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type DragEvent as ReactDragEvent, type MouseEvent as ReactMouseEvent } from 'react';
-import type { Action, Answer, CardDef, GameState, PlayerIndex, Target } from '../engine/types';
+import type { Action, Answer, CardDef, GameState, PlayedEntry, PlayerIndex, Target } from '../engine/types';
 import { HERO_ATTACKER } from '../engine/types';
-import { KEYWORDS } from '../engine/keywords';
 import {
-  abilitiesOf, applyAction, attackOf, cannotAttackReason, cannotHeroPowerReason, cannotPlayReason, cannotTargetReason, cannotUltimateReason, cannotUseReason,
+  abilitiesOf, applyAction, attackOf, cannotAttackReason, cannotHeroPowerReason, cannotPlayReason, cannotTargetReason, cannotUltimateReason,
   costOf, defOf, healthOf, heroAttackOf, heroDefOf, heroPowerOf, interceptorsOf, isSummoningSick, manaAvailable, manaTotal, manualNote, other,
 } from '../engine/game';
 import { RULES } from '../engine/rules';
@@ -75,6 +74,12 @@ export function GameScreen({ initial, hotseat: localHotseat, onRematch, onQuit, 
   const [revealedFor, setRevealedFor] = useState<PlayerIndex | null>(null);
   const [scale, setScale] = useState(1);
   const [picked, setPicked] = useState<string[]>([]);
+  const [showHistory, setShowHistory] = useState(false);
+  // Carte jouée par l'adversaire, montrée au milieu quelques secondes.
+  const [showcase, setShowcase] = useState<PlayedEntry | null>(null);
+  const lastPlayed = useRef<number>(state.played?.[state.played.length - 1]?.n ?? 0);
+  // Carte agrandie dans les fenêtres (mulligan, défausse, choix de cartes…).
+  const [bigCard, setBigCard] = useState<CardDef | null>(null);
   // Flèche d'attaque (coordonnées de la scène 1920 × 1080).
   const [aim, setAim] = useState<{ from: Point; to: Point } | null>(null);
   const [hits, setHits] = useState<Hit[]>([]);
@@ -87,13 +92,18 @@ export function GameScreen({ initial, hotseat: localHotseat, onRematch, onQuit, 
   // Le joueur qui a la main est toujours en bas de l'écran.
   // Question d'un effet : c'est le joueur interrogé qui a la main.
   const ask = state.resolving?.ask ?? null;
-  const viewer: PlayerIndex = online ? online.seat : state.phase === 'mulligan' ? state.mulliganPlayer : ask ? ask.player : reactor ? other(state.active) : state.active;
+  const viewer: PlayerIndex = online ? online.seat
+    : state.phase === 'mulligan' ? state.mulliganPlayer
+      : ask ? ask.player
+        : state.pending ? state.pending.defender
+          : reactor ? other(state.active) : state.active;
   // En ligne, chacun ne répond qu'à ce qui le concerne.
   const myAsk = !!ask && ask.player === viewer;
   const myMulligan = state.phase === 'mulligan' && state.mulliganPlayer === viewer;
-  const myIntercept = !!state.pending && state.pending.defender === viewer;
+  const myIntercept = state.pending?.kind === 'intercept' && state.pending.defender === viewer;
+  const myRespond = state.pending?.kind === 'respond' && state.pending.defender === viewer;
   const waitingFor = online && state.phase !== 'over'
-    ? (ask && !myAsk ? ask.player : state.phase === 'mulligan' && !myMulligan ? state.mulliganPlayer : state.pending && !myIntercept ? state.pending.defender : null)
+    ? (ask && !myAsk ? ask.player : state.phase === 'mulligan' && !myMulligan ? state.mulliganPlayer : state.pending && !myIntercept && !myRespond ? state.pending.defender : null)
     : null;
   const top = other(viewer);
   const needsPass = hotseat && state.phase !== 'over' && revealedFor !== viewer;
@@ -102,6 +112,18 @@ export function GameScreen({ initial, hotseat: localHotseat, onRematch, onQuit, 
   const targetKey = (t: Target) => (t.kind === 'hero' ? `h${t.player}` : t.uid);
   const askTargets = new Set(ask?.kind === 'target' && !needsPass && myAsk ? (ask.targets ?? []).map(targetKey) : []);
   const choose = (value: Answer) => { if (dispatch({ type: 'CHOOSE', answer: value })) setPicked([]); };
+
+  // Mise en avant des cartes jouées par l'adversaire.
+  useEffect(() => {
+    const played = state.played ?? [];
+    const fresh = played.filter(e => e.n > lastPlayed.current);
+    lastPlayed.current = played[played.length - 1]?.n ?? 0;
+    const theirs = fresh.filter(e => e.player !== viewer);
+    if (!theirs.length) return;
+    setShowcase(theirs[theirs.length - 1]);
+    const t = window.setTimeout(() => setShowcase(null), 2600);
+    return () => window.clearTimeout(t);
+  }, [state.played]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     const fit = () => setScale(Math.min(window.innerWidth / STAGE_W, window.innerHeight / STAGE_H));
@@ -253,11 +275,13 @@ export function GameScreen({ initial, hotseat: localHotseat, onRematch, onQuit, 
       onBoard && isSummoningSick(state, uid) ? 'Vient d’arriver : ni attaque ni effet ce tour-ci.' : '',
       card.zone === 'mana' && card.flipped ? 'Ultime déjà joué : reste une carte de mana.' : '',
       onBoard && card.counters > 0 ? `Compteurs : ${card.counters}.` : '',
-      card.zone === 'hand' && costOf(state, uid) !== defOf(state, uid).spire ? `Coût actuel : ${costOf(state, uid)} mana.` : '',
+      card.zone === 'hand' && costOf(state, uid) !== defOf(state, uid).spire ? `Coût actuel : ${costOf(state, uid)} volonté.` : '',
       manualNote(defOf(state, uid)) ? `Effet à appliquer à la main : ${manualNote(defOf(state, uid))}` : '',
     ].filter(Boolean).join(' ');
     setHover({ def: defOf(state, uid), stats: onBoard ? statsOf(uid) : undefined, note: notes || undefined });
   };
+  /** Survol d'une carte dans une fenêtre : elle s'affiche en grand à côté. */
+  const bigProps = (def: CardDef) => ({ onMouseEnter: () => setBigCard(def), onMouseLeave: () => setBigCard(null) });
   const hoverProps = (uid: string) => ({ onMouseEnter: () => !drag && hoverCard(uid), onMouseLeave: () => setHover(null) });
 
   const openMenu = (e: ReactMouseEvent, items: MenuItem[]) => {
@@ -356,76 +380,31 @@ export function GameScreen({ initial, hotseat: localHotseat, onRematch, onQuit, 
     dispatch({ type: 'END_TURN' });
   };
 
-  /* ---------- Menus du clic droit (bac à sable) ---------- */
+  /* ---------- Menus (clic sur une carte) ---------- */
 
   const cardMenu = (e: ReactMouseEvent, uid: string) => {
     const card = state.cards[uid];
     const def = defOf(state, uid);
-    const target: Target = { kind: 'card', uid };
-    const adjust = (stat: 'damage' | 'attack' | 'health', delta: number) => dispatch({ type: 'ADJUST', target, stat, delta });
     const items: MenuItem[] = [{ label: def.name, header: true }];
     if (card.zone === 'board' || card.zone === 'mana') {
-      const abilities = abilitiesOf(state, uid);
-      for (const ab of abilities) items.push({ label: ab.label, action: () => dispatch({ type: 'ABILITY', uid, index: ab.index }), disabled: !!ab.reason, title: ab.reason ?? undefined });
-      if (abilities.length) items.push({ separator: true });
+      for (const ab of abilitiesOf(state, uid)) items.push({ label: ab.label, action: () => dispatch({ type: 'ABILITY', uid, index: ab.index }), disabled: !!ab.reason, title: ab.reason ?? undefined });
     }
     if (card.zone === 'hand') {
-      items.push(
-        { label: `Jouer (${costOf(state, uid)} mana)`, action: () => dispatch({ type: 'PLAY_CARD', uid }), disabled: !!cannotPlayReason(state, uid), title: cannotPlayReason(state, uid) ?? undefined },
-        { label: 'Poser sur le terrain sans payer', action: () => dispatch({ type: 'MOVE', uid, to: 'board' }) },
-        { label: 'Défausser', action: () => dispatch({ type: 'MOVE', uid, to: 'discard' }), danger: true },
-        { label: 'Remettre sur le deck', action: () => dispatch({ type: 'MOVE', uid, to: 'deck' }) },
-      );
+      const why = cannotPlayReason(state, uid);
+      items.push({ label: `Jouer (${costOf(state, uid)} volonté)`, action: () => dispatch({ type: 'PLAY_CARD', uid }), disabled: !!why, title: why ?? undefined });
     } else if (card.zone === 'mana') {
       const ult = cannotUltimateReason(state, uid);
-      items.push(
-        { label: 'Jouer l’Ultime', action: () => dispatch({ type: 'ULTIMATE', uid }), disabled: !!ult, title: ult ?? undefined },
-        { separator: true },
-        { label: card.exhausted ? 'Redresser (rendre 1 mana)' : 'Engager (payer 1 mana)', action: () => dispatch({ type: 'TAP', target, mode: card.exhausted ? 'disengage' : 'engage' }) },
-      );
-    } else {
-      const use = cannotUseReason(state, uid);
-      items.push(
-        { label: 'Utiliser son effet (s’engager)', action: () => dispatch({ type: 'TAP', target, mode: 'use' }), disabled: !!use, title: use ?? undefined },
-        { label: card.exhausted ? 'Redresser (manuel)' : 'Engager (manuel)', action: () => dispatch({ type: 'TAP', target, mode: card.exhausted ? 'disengage' : 'engage' }) },
-        { separator: true },
-        { label: '1 blessure', action: () => adjust('damage', 1) },
-        { label: 'Soigner 1', action: () => adjust('damage', -1), disabled: card.damage <= 0 },
-        { label: 'ATK +1', action: () => adjust('attack', 1) },
-        { label: 'ATK −1', action: () => adjust('attack', -1) },
-        { label: 'PV +1', action: () => adjust('health', 1) },
-        { separator: true },
-        ...KEYWORDS.map(k => ({ label: `${card.keywords.includes(k) ? '✓ ' : ''}${k}`, action: () => dispatch({ type: 'KEYWORD', uid, keyword: k, on: !card.keywords.includes(k) }) })),
-        { separator: true },
-        { label: 'Renvoyer en main', action: () => dispatch({ type: 'MOVE', uid, to: 'hand' }) },
-        { label: 'Défausser', action: () => dispatch({ type: 'MOVE', uid, to: 'discard' }), danger: true },
-        { label: 'Remettre sur le deck', action: () => dispatch({ type: 'MOVE', uid, to: 'deck' }) },
-      );
+      items.push({ label: 'Jouer l’Ultime', action: () => dispatch({ type: 'ULTIMATE', uid }), disabled: !!ult, title: ult ?? undefined });
     }
+    if (items.length === 1) items.push({ label: 'Aucune action possible', action: () => undefined, disabled: true });
     openMenu(e, items);
   };
 
   const heroMenu = (e: ReactMouseEvent, player: PlayerIndex) => {
     const p = state.players[player];
-    const target: Target = { kind: 'hero', player };
-    const adjust = (stat: 'damage' | 'spire' | 'shields' | 'heroAttack', delta: number) => dispatch({ type: 'ADJUST', target, stat, delta });
     openMenu(e, [
       { label: heroDefOf(state, player)?.name ?? p.name, header: true },
-      { label: '1 blessure', action: () => adjust('damage', 1) },
-      { label: '3 blessures', action: () => adjust('damage', 3) },
-      { label: 'Soigner 1', action: () => adjust('damage', -1) },
-      { label: 'Soigner 3', action: () => adjust('damage', -3) },
-      { label: 'Bouclier +1', action: () => adjust('shields', 1) },
-      { label: 'Bouclier −1', action: () => adjust('shields', -1), disabled: p.shields <= 0 },
-      { label: 'ATK du Héros +1 (ce tour)', action: () => adjust('heroAttack', 1) },
-      { label: 'ATK du Héros −1 (ce tour)', action: () => adjust('heroAttack', -1) },
-      { separator: true },
-      { label: 'Monter d’une Spire', action: () => adjust('spire', 1), disabled: p.spire >= RULES.spireMax },
-      { label: 'Descendre d’une Spire', action: () => adjust('spire', -1), disabled: p.spire <= RULES.spireMin },
-      { label: 'Piocher une carte', action: () => dispatch({ type: 'DRAW', player }) },
-      { label: p.heroExhausted ? 'Redresser le Héros' : 'Engager le Héros', action: () => dispatch({ type: 'TAP', target, mode: p.heroExhausted ? 'disengage' : 'engage' }) },
-      { separator: true },
-      { label: 'Abandonner la partie', action: () => dispatch({ type: 'CONCEDE', player }), danger: true },
+      { label: 'Abandonner la partie', action: () => dispatch({ type: 'CONCEDE', player }), danger: true, disabled: online ? player !== viewer : false },
     ]);
   };
 
@@ -486,7 +465,7 @@ export function GameScreen({ initial, hotseat: localHotseat, onRematch, onQuit, 
             disabled={!mine || !myTurn || !canAct || !!powerWhy}
             title={heroDef ? `Pouvoir : ${heroDef.text.replace(/<[^>]+>/g, '')}` : ''}
             onClick={() => dispatch({ type: 'HERO_POWER', player })}
-            onMouseEnter={() => heroDef && setHover({ def: heroDef, note: powerUsed ? 'Pouvoir déjà utilisé ce tour-ci.' : power ? `Pouvoir (${power.cost} mana, une fois par tour) : ${power.label}.` : 'Pouvoir : effet à appliquer à la main (une fois par tour).' })}
+            onMouseEnter={() => heroDef && setHover({ def: heroDef, note: powerUsed ? 'Pouvoir déjà utilisé ce tour-ci.' : power ? `Pouvoir (${power.cost} volonté, une fois par tour) : ${power.label}.` : 'Pouvoir : effet à appliquer à la main (une fois par tour).' })}
             onMouseLeave={() => setHover(null)}
           >
             {powerUsed ? 'Pouvoir utilisé' : power ? `Pouvoir · ${power.cost}` : 'Pouvoir'}
@@ -495,7 +474,7 @@ export function GameScreen({ initial, hotseat: localHotseat, onRematch, onQuit, 
 
         {/* Légendaires (mana) */}
         <div className="legs-title" style={{ top: POS.legsTitle[pos] }}>
-          {mine ? 'Tes légendaires' : 'Légendaires adverses'} · mana {manaAvailable(state, player)}/{manaTotal(state, player)}
+          {mine ? 'Tes légendaires' : 'Légendaires adverses'} · volonté {manaAvailable(state, player)}/{manaTotal(state, player)}
         </div>
         <div className="legs" style={{ top: POS.legs[pos] }}>
           {p.mana.map(uid => {
@@ -538,10 +517,16 @@ export function GameScreen({ initial, hotseat: localHotseat, onRematch, onQuit, 
           })}
         </div>
 
-        {/* Deck et défausse */}
+        {/* Deck et défausse, séparés */}
         <div className="pile" style={{ top: POS.pile[pos] }}>
-          <div className="pile-stack" title="Deck" />
-          <button onClick={() => setDiscardOf(player)}>Deck · {p.deck.length}<br />Défausse · {p.discard.length}</button>
+          <div className="pile-col" title={`Deck : ${p.deck.length} cartes`}>
+            <div className="pile-stack" />
+            <span>Deck · {p.deck.length}</span>
+          </div>
+          <button className="pile-col pile-discard" title="Voir la défausse" onClick={() => setDiscardOf(player)}>
+            {p.discard.length ? <CardView def={defOf(state, p.discard[p.discard.length - 1])} size={70} /> : <div className="pile-empty" />}
+            <span>Défausse · {p.discard.length}</span>
+          </button>
         </div>
       </>
     );
@@ -549,10 +534,12 @@ export function GameScreen({ initial, hotseat: localHotseat, onRematch, onQuit, 
 
   const me = state.players[viewer];
   const handHidden = needsPass;
+  const mustUltimate = myTurn && me.spire >= RULES.ultimateSpire && me.mana.some(u => !cannotUltimateReason(state, u));
   const excess = me.hand.length - RULES.handLimit;
   const hint = state.pending || ask ? null
     : handDiscard ? `Main pleine : choisis ${excess} carte${excess > 1 ? 's' : ''} à défausser, puis « Fin du tour ».`
-      : reactor ? 'Réaction : tu peux jouer une carte rapide avec ta mana restante.'
+      : reactor ? 'Réaction : tu peux jouer une carte rapide avec ta volonté restante.'
+        : mustUltimate ? `Spire ${RULES.ultimateSpire} : tu dois jouer un Ultime (clic sur une de tes légendaires) avant de finir ton tour.`
         : selected ? 'Choisis une cible : le Héros adverse ou une carte engagée.'
           : null;
   const handCards = me.hand;
@@ -606,6 +593,7 @@ export function GameScreen({ initial, hotseat: localHotseat, onRematch, onQuit, 
         </button>
         <div className="turnInfo">TOUR {state.turn}<br />{state.players[state.active].name}</div>
         <div className="topBtns">
+          <button onClick={() => setShowHistory(h => !h)} title="Cartes jouées">Historique</button>
           {!online && <button onClick={undo} title="Annuler la dernière action (Ctrl+Z)">Annuler</button>}
           <button onClick={onQuit}>Quitter</button>
         </div>
@@ -616,6 +604,48 @@ export function GameScreen({ initial, hotseat: localHotseat, onRematch, onQuit, 
           <div className="zoom">
             <CardView def={hover.def} size={ZOOM_SIZE} stats={hover.stats} />
             {hover.note && <div className="zoom-info">{hover.note}</div>}
+          </div>
+        )}
+
+        {state.pending?.kind === 'respond' && myRespond && !needsPass && (() => {
+          const pend = state.pending;
+          const what = pend.attack
+            ? `${pend.attack.attacker === HERO_ATTACKER ? `Le Héros de ${state.players[state.active].name}` : defOf(state, pend.attack.attacker).name} attaque ${pend.attack.target.kind === 'hero' ? 'ton Héros' : defOf(state, pend.attack.target.uid).name}`
+            : pend.uid && state.cards[pend.uid] ? `${state.players[state.active].name} joue ${defOf(state, pend.uid).name}` : 'Ton adversaire agit';
+          return (
+            <div className="ask ask--respond">
+              {pend.uid && state.cards[pend.uid] && (
+                <div className="ask-card" {...hoverProps(pend.uid)}><CardView def={defOf(state, pend.uid)} size={130} /></div>
+              )}
+              <div>
+                <div className="ask-who">Réponse · {state.players[viewer].name}</div>
+                <div className="ask-prompt">{what}</div>
+                <div className="ask-sub">Tu peux jouer une carte rapide de ta main (elles brillent), puis « Passer ».</div>
+                <div className="ask-buttons"><button className="btn btn-primary" onClick={() => dispatch({ type: 'PASS' })}>Passer</button></div>
+              </div>
+            </div>
+          );
+        })()}
+
+        {showHistory && (
+          <div className="history" onClick={e => e.stopPropagation()}>
+            <div className="history-head">Cartes jouées <button onClick={() => setShowHistory(false)}>×</button></div>
+            {!(state.played ?? []).length && <p className="history-empty">Rien pour l’instant.</p>}
+            {[...(state.played ?? [])].reverse().map(e => (
+              <div key={e.n} className={`history-row${e.player === viewer ? ' is-mine' : ''}`}
+                onMouseEnter={() => state.defs[e.defId] && setHover({ def: state.defs[e.defId] })} onMouseLeave={() => setHover(null)}>
+                <span className="history-who">{state.players[e.player].name}</span>
+                <span className="history-name">{state.defs[e.defId]?.name ?? '?'}</span>
+                <span className="history-meta">{e.how === 'ultimate' ? 'Ultime · ' : e.how === 'power' ? 'Pouvoir · ' : ''}tour {e.turn}</span>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {showcase && !myRespond && state.defs[showcase.defId] && (
+          <div key={showcase.n} className="showcase">
+            <div className="showcase-label">{state.players[showcase.player].name} {showcase.how === 'ultimate' ? 'joue l’Ultime' : showcase.how === 'power' ? 'utilise son pouvoir' : 'joue'}</div>
+            <CardView def={state.defs[showcase.defId]} size={260} />
           </div>
         )}
 
@@ -674,6 +704,7 @@ export function GameScreen({ initial, hotseat: localHotseat, onRematch, onQuit, 
                 const chosen = picked.includes(uid);
                 return (
                   <button key={uid} style={{ border: 0, background: 'none', padding: 0, cursor: 'pointer', outline: chosen ? '4px solid #e8c25a' : 'none', borderRadius: 12 }}
+                    {...bigProps(defOf(state, uid))}
                     onClick={() => setPicked(chosen ? picked.filter(u => u !== uid) : picked.length < (ask.max ?? Infinity) ? [...picked, uid] : ask.max === 1 ? [uid] : picked)}>
                     <CardView def={defOf(state, uid)} size={170} />
                   </button>
@@ -691,7 +722,7 @@ export function GameScreen({ initial, hotseat: localHotseat, onRematch, onQuit, 
       {menu && <ContextMenu x={menu.x} y={menu.y} items={menu.items} onClose={() => setMenu(null)} />}
 
       {/* Interception : le défenseur décide */}
-      {state.pending && myIntercept && !needsPass && (
+      {state.pending?.kind === 'intercept' && myIntercept && !needsPass && (
         <div className="overlay">
           <div className="dialog">
             <h2>{state.players[state.pending.defender].name} : intercepter ?</h2>
@@ -701,7 +732,7 @@ export function GameScreen({ initial, hotseat: localHotseat, onRematch, onQuit, 
             </p>
             <div className="dialog-cards">
               {interceptorsOf(state, state.pending.defender).map(uid => (
-                <button key={uid} className="link" style={{ border: 0, background: 'none', padding: 0, cursor: 'pointer' }} onClick={() => dispatch({ type: 'INTERCEPT', uid })}>
+                <button key={uid} className="link" style={{ border: 0, background: 'none', padding: 0, cursor: 'pointer' }} {...bigProps(defOf(state, uid))} onClick={() => dispatch({ type: 'INTERCEPT', uid })}>
                   <CardView def={defOf(state, uid)} size={170} stats={statsOf(uid)} />
                 </button>
               ))}
@@ -724,6 +755,7 @@ export function GameScreen({ initial, hotseat: localHotseat, onRematch, onQuit, 
                 const chosen = mulligan.includes(uid);
                 return (
                   <button key={uid} style={{ border: 0, background: 'none', padding: 0, cursor: 'pointer', opacity: chosen ? .45 : 1, outline: chosen ? '4px solid #d9574a' : 'none', borderRadius: 12 }}
+                    {...bigProps(defOf(state, uid))}
                     onClick={() => setMulligan(chosen ? mulligan.filter(u => u !== uid) : mulligan.length < RULES.mulliganMax ? [...mulligan, uid] : mulligan)}>
                     <CardView def={defOf(state, uid)} size={190} />
                   </button>
@@ -752,17 +784,25 @@ export function GameScreen({ initial, hotseat: localHotseat, onRematch, onQuit, 
 
       {/* Défausse */}
       {discardOf !== null && (
-        <div className="overlay" onClick={() => setDiscardOf(null)}>
+        <div className="overlay" onClick={() => { setDiscardOf(null); setBigCard(null); }}>
           <div className="dialog" onClick={e => e.stopPropagation()}>
             <h2>Défausse de {state.players[discardOf].name}</h2>
             <div className="dialog-cards">
               {state.players[discardOf].discard.length
-                ? state.players[discardOf].discard.map(uid => <div key={uid} onContextMenu={e => cardMenu(e, uid)}><CardView def={defOf(state, uid)} size={150} /></div>)
+                ? state.players[discardOf].discard.map(uid => (
+                  <button key={uid} className="dialog-card" {...bigProps(defOf(state, uid))} onClick={() => setBigCard(b => (b?.id === defOf(state, uid).id ? null : defOf(state, uid)))}>
+                    <CardView def={defOf(state, uid)} size={150} />
+                  </button>
+                ))
                 : <p className="dialog-hint">La défausse est vide.</p>}
             </div>
-            <button className="btn" onClick={() => setDiscardOf(null)}>Fermer</button>
+            <button className="btn" onClick={() => { setDiscardOf(null); setBigCard(null); }}>Fermer</button>
           </div>
         </div>
+      )}
+
+      {bigCard && (myMulligan || discardOf !== null || myIntercept || (ask?.kind === 'cards' && myAsk)) && (
+        <div className="dialog-zoom"><CardView def={bigCard} size={340} /></div>
       )}
 
       {/* Fin de partie */}

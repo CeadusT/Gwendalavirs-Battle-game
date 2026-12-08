@@ -57,15 +57,15 @@ function stripState(state: GameState): GameState {
   return { ...state, defs, resolving };
 }
 
-/** Qui a le droit de faire cette action (null = les deux : bac à sable). */
-export function actorOf(state: GameState, action: Action): PlayerIndex | null {
+/** Qui a le droit de faire cette action (-1 : personne en ligne, ce sont les actions du bac à sable). */
+export function actorOf(state: GameState, action: Action): PlayerIndex | -1 {
   switch (action.type) {
     case 'MULLIGAN': case 'CONCEDE': case 'HERO_POWER': return action.player;
     case 'PLAY_CARD': case 'ABILITY': case 'ULTIMATE': return state.cards[action.uid]?.owner ?? state.active;
     case 'ATTACK': case 'END_TURN': return state.active;
-    case 'INTERCEPT': return state.pending?.defender ?? state.active;
+    case 'INTERCEPT': case 'PASS': return state.pending?.defender ?? state.active;
     case 'CHOOSE': return state.resolving?.ask.player ?? state.active;
-    default: return null;
+    default: return -1;
   }
 }
 
@@ -169,7 +169,7 @@ export class OnlineSession {
         this.guest = { name: m.name || 'Invité', deck: m.deck };
         this.newGame();
       } else if (m.t === 'action' && this.state) {
-        if (actorOf(this.state, m.action) === 0) { this.send({ t: 'error', error: 'Ce n’est pas à toi de jouer.' }); return; }
+        if (actorOf(this.state, m.action) !== 1) { this.send({ t: 'error', error: 'Ce n’est pas à toi de jouer.' }); return; }
         const r = applyAction(this.state, m.action);
         if (r.error) this.send({ t: 'error', error: r.error });
         else this.update(r.state);
@@ -200,7 +200,7 @@ export class OnlineSession {
   act(action: Action): string | null {
     if (this.role === 'host') {
       if (!this.state) return 'La partie n’a pas commencé.';
-      if (actorOf(this.state, action) === 1) return 'Ce n’est pas à toi de jouer.';
+      if (actorOf(this.state, action) !== 0) return 'Ce n’est pas à toi de jouer.';
       const r = applyAction(this.state, action);
       if (r.error) return r.error;
       this.update(r.state);

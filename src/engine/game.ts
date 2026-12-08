@@ -31,9 +31,13 @@ export function cannotPlayReason(state: GameState, uid: string): string | null {
   const card = state.cards[uid];
   if (!card) return 'Carte introuvable.';
   if (state.phase !== 'playing') return state.phase === 'mulligan' ? 'Termine d’abord le mulligan.' : 'La partie est terminée.';
-  if (busy(state)) return 'Un effet est en cours : réponds d’abord à la question.';
   if (card.zone !== 'hand') return "Cette carte n'est pas dans ta main.";
   const def = defOf(state, uid);
+  if (state.resolving) return 'Un effet est en cours : réponds d’abord à la question.';
+  // Fenêtre de réponse : seul le défenseur joue, et seulement des cartes rapides.
+  if (state.pending && !(state.pending.kind === 'respond' && card.owner === state.pending.defender && isQuick(def))) {
+    return state.pending.kind === 'respond' && card.owner === state.pending.defender ? 'Pendant une réponse, seules les cartes rapides se jouent.' : 'Attends la réponse de ton adversaire.';
+  }
   if (card.owner !== state.active && !isQuick(def)) return "Ce n'est pas ton tour (seules les cartes rapides se jouent pendant le tour adverse).";
   const player = state.players[card.owner];
   const keywords = cardKeywords(def, player.spire);
@@ -41,7 +45,7 @@ export function cannotPlayReason(state: GameState, uid: string): string | null {
   if (categoryOf(def) !== 'drawing' && player.board.length >= RULES.boardSlots) return `Ton terrain est plein (${RULES.boardSlots} emplacements).`;
   if (permanent && def.unique && player.board.some(u => state.cards[u].defId === card.defId)) return `${def.name} est unique : un exemplaire est déjà sur le terrain.`;
   const cost = costOf(state, uid);
-  if (cost > manaAvailable(state, card.owner)) return `Pas assez de mana : il faut ${cost}, il t’en reste ${manaAvailable(state, card.owner)}.`;
+  if (cost > manaAvailable(state, card.owner)) return `Pas assez de volonté : il faut ${cost}, il t’en reste ${manaAvailable(state, card.owner)}.`;
   return extraPlayReason(state, uid);
 }
 
@@ -78,6 +82,24 @@ export function cannotTargetReason(state: GameState, target: Target): string | n
   return null;
 }
 
+/** Le joueur a-t-il une carte rapide jouable maintenant (pour ouvrir une fenêtre de réponse) ? */
+export function canRespond(state: GameState, player: PlayerIndex): boolean {
+  const p = state.players[player];
+  return p.hand.some(uid => {
+    const def = defOf(state, uid);
+    if (!isQuick(def) || costOf(state, uid) > manaAvailable(state, player)) return false;
+    if (categoryOf(def) !== 'drawing' && p.board.length >= RULES.boardSlots) return false;
+    return !extraPlayReason(state, uid);
+  });
+}
+
+/** Note une carte jouée (historique et mise en avant à l'écran). */
+function record(state: GameState, player: PlayerIndex, defId: string | null, how: 'card' | 'ultimate' | 'power') {
+  if (!defId) return;
+  const played = state.played ?? [];
+  state.played = [...played.slice(-39), { n: (played[played.length - 1]?.n ?? 0) + 1, player, defId, turn: state.turn, how }];
+}
+
 /** Cartes du défenseur qui peuvent intercepter une attaque visant son Héros. */
 export const interceptorsOf = (state: GameState, player: PlayerIndex) =>
   state.players[player].board.filter(uid => hasKeyword(state, uid, 'Interception') && !state.cards[uid].exhausted && isAlly(state, uid));
@@ -104,7 +126,7 @@ export function cannotUltimateReason(state: GameState, uid: string): string | nu
   if (!card || card.zone !== 'mana') return 'Seules les légendaires de la zone de mana se jouent en Ultime.';
   if (card.owner !== state.active) return "Ce n'est pas ton tour.";
   if (card.flipped) return 'Cet Ultime a déjà été joué.';
-  if (!isLegendDef(defOf(state, uid))) return 'Cette carte de mana n’a pas d’Ultime.';
+  if (!isLegendDef(defOf(state, uid))) return 'Cette carte de volonté n’a pas d’Ultime.';
   const spire = state.players[card.owner].spire;
   if (spire < RULES.ultimateSpire) return `L’Ultime se joue à la Spire ${RULES.ultimateSpire} (tu es à ${spire}).`;
   return scriptOf(defOf(state, uid))?.canPlay?.(state, uid) ?? null;
@@ -118,7 +140,7 @@ export function cannotHeroPowerReason(state: GameState, player: PlayerIndex): st
   if (player !== state.active) return "Ce n'est pas ton tour.";
   if (p.heroPowerTurn === state.turn) return 'Le pouvoir du Héros a déjà été utilisé ce tour-ci.';
   const power = heroPowerOf(state, player);
-  if (power && power.cost > manaAvailable(state, player)) return `Il faut ${power.cost} mana.`;
+  if (power && power.cost > manaAvailable(state, player)) return `Il faut ${power.cost} volonté.`;
   return null;
 }
 
@@ -133,7 +155,7 @@ export interface NewGameOptions {
 
 /** Carte de mana de remplacement quand un deck a moins de 3 légendaires. */
 const MANA_PLACEHOLDER: CardDef = {
-  id: 'mana', name: 'Mana', type: 'Mana', subtype: '', color: 'Gris', rarity: 'Commun', set: '', spire: 0, text: 'Carte de mana (pas d’Ultime).',
+  id: 'mana', name: 'Volonté', type: 'Volonté', subtype: '', color: 'Gris', rarity: 'Commun', set: '', spire: 0, text: 'Carte de volonté (pas d’Ultime).',
   attack: 0, health: 0, showAttack: false, showHealth: false, showSpire: false, fullArt: false, unique: false, reaction: null,
 };
 
@@ -250,9 +272,20 @@ function applyRaw(previous: GameState, action: Action): ActionResult {
         if (player.tiersTurn !== state.turn) { player.tiersTurn = state.turn; player.tiersCount = 0; }
         player.tiersCount += 1;
       }
-      log(state, card.owner, 'play', `${player.name} joue ${def.name}${cost ? ` (${cost} mana)` : ''}, à la Spire ${player.spire}.`);
+      const responding = state.pending?.kind === 'respond' && card.owner === state.pending.defender;
+      log(state, card.owner, 'play', `${player.name} joue ${def.name}${cost ? ` (${cost} volonté)` : ''}, à la Spire ${player.spire}${responding ? ', en réponse' : ''}.`);
+      record(state, card.owner, card.defId, 'card');
+      const before = state.queue.length;
       putIntoPlay(state, action.uid);
       emit(state, { type: 'played', player: card.owner, uid: action.uid, defId: card.defId, amount: cost });
+      if (responding) {
+        // Une réponse se résout avant ce à quoi elle répond.
+        const added = state.queue.splice(before);
+        for (const ref of added) ref.response = true;
+        state.queue.unshift(...added);
+      } else if (card.owner === state.active && categoryOf(def) === 'drawing' && canRespond(state, other(card.owner))) {
+        state.pending = { kind: 'respond', defender: other(card.owner), uid: action.uid };
+      }
       return { state };
     }
 
@@ -262,23 +295,34 @@ function applyRaw(previous: GameState, action: Action): ActionResult {
       const me = state.active;
       const enemy = other(me);
       if (action.attacker === HERO_ATTACKER) state.players[me].heroExhausted = true;
-      else {
-        state.cards[action.attacker].exhausted = true;
-        emit(state, { type: 'attacked', player: me, uid: action.attacker, defId: state.cards[action.attacker].defId });
-      }
-      // Attaque sur le Héros : le défenseur peut intercepter avec une carte redressée qui a Interception.
-      if (action.target.kind === 'hero' && interceptorsOf(state, enemy).length) {
-        state.pending = { kind: 'intercept', attacker: action.attacker, defender: enemy };
-        log(state, me, 'attack', `${attackerName(state, action.attacker)} attaque le Héros de ${state.players[enemy].name}…`);
+      else state.cards[action.attacker].exhausted = true;
+      // Le défenseur peut d'abord répondre avec une carte rapide (Blindage, Mur d'eau…).
+      if (canRespond(state, enemy)) {
+        state.pending = { kind: 'respond', defender: enemy, attack: { attacker: action.attacker, target: action.target } };
+        log(state, me, 'attack', `${attackerName(state, action.attacker)} attaque… ${state.players[enemy].name} peut répondre.`);
         return { state };
       }
-      resolveAttack(state, action.attacker, action.target);
+      continueAttack(state, action.attacker, action.target);
+      return { state };
+    }
+
+    case 'PASS': {
+      const pending = state.pending;
+      if (pending?.kind !== 'respond') return fail('Aucune réponse en attente.');
+      state.pending = null;
+      if (pending.attack) {
+        const { attacker, target } = pending.attack;
+        // L'attaquant a pu disparaître pendant la réponse.
+        if (attacker !== HERO_ATTACKER && state.cards[attacker]?.zone !== 'board') return { state };
+        if (target.kind === 'card' && state.cards[target.uid]?.zone !== 'board') return { state };
+        continueAttack(state, attacker, target);
+      }
       return { state };
     }
 
     case 'INTERCEPT': {
       const pending = state.pending;
-      if (!pending) return fail('Aucune attaque à intercepter.');
+      if (pending?.kind !== 'intercept') return fail('Aucune attaque à intercepter.');
       if (action.uid && !interceptorsOf(state, pending.defender).includes(action.uid)) return fail('Cette carte ne peut pas intercepter.');
       state.pending = null;
       if (action.uid) {
@@ -340,6 +384,7 @@ function applyRaw(previous: GameState, action: Action): ActionResult {
         return { state };
       }
       payMana(state, action.player, power.cost);
+      record(state, action.player, p.heroDefId, 'power');
       log(state, action.player, 'play', `${p.name} utilise le pouvoir de ${state.defs[p.heroDefId!].name} : ${power.label}.`);
       pushEffect(state, { kind: 'power', player: action.player, uid: null, defId: p.heroDefId, spire: p.spire });
       return { state };
@@ -361,14 +406,18 @@ function applyRaw(previous: GameState, action: Action): ActionResult {
           emit(state, { type: 'spireChanged', player: card.owner, amount: p.spire - before });
         }
       }
+      record(state, card.owner, card.defId, 'ultimate');
       pushEffect(state, { kind: 'ultimate', player: card.owner, uid: action.uid, defId: card.defId, spire });
+      if (categoryOf(defOf(state, action.uid)) === 'drawing' && canRespond(state, other(card.owner))) state.pending = { kind: 'respond', defender: other(card.owner), uid: action.uid };
       return { state };
     }
 
     case 'END_TURN': {
-      if (state.pending) return fail('Une interception est en attente.');
+      if (state.pending) return fail('Attends la réponse de ton adversaire.');
       const me = state.active;
       const p = state.players[me];
+      // Spire 6 : jouer un Ultime est obligatoire (s'il y en a un de jouable).
+      if (p.spire >= RULES.ultimateSpire && p.mana.some(u => !cannotUltimateReason(state, u))) return fail(`Spire ${RULES.ultimateSpire} : tu dois jouer un Ultime (clic sur une de tes légendaires) avant de finir ton tour.`);
       const excess = p.hand.length - RULES.handLimit;
       if (excess > 0) {
         const discard = [...new Set(action.discard ?? [])].filter(u => p.hand.includes(u));
@@ -464,6 +513,18 @@ function attackerName(state: GameState, attacker: Attacker) {
   return attacker === HERO_ATTACKER ? `Le Héros de ${state.players[state.active].name}` : defOf(state, attacker).name;
 }
 
+/** Après la fenêtre de réponse : interception possible si le Héros est visé, sinon le combat. */
+function continueAttack(state: GameState, attacker: Attacker, target: Target) {
+  const me = state.active;
+  const enemy = other(me);
+  if (target.kind === 'hero' && interceptorsOf(state, enemy).length) {
+    state.pending = { kind: 'intercept', attacker, defender: enemy };
+    log(state, me, 'attack', `${attackerName(state, attacker)} attaque le Héros de ${state.players[enemy].name}…`);
+    return;
+  }
+  resolveAttack(state, attacker, target);
+}
+
 /** Combat : blessures à la cible, puis réplique d'une carte attaquée (avec son ATK). */
 function resolveAttack(state: GameState, attacker: Attacker, target: Target) {
   const me = state.active;
@@ -471,6 +532,7 @@ function resolveAttack(state: GameState, attacker: Attacker, target: Target) {
   const name = attackerName(state, attacker);
   const power = byHero ? heroAttackOf(state, me) : attackOf(state, attacker);
   const source = byHero ? null : attacker;
+  if (!byHero && state.cards[attacker]) emit(state, { type: 'attacked', player: me, uid: attacker, defId: state.cards[attacker].defId });
   if (target.kind === 'hero') {
     dealDamage(state, target, power, { by: me, source, combat: true, reason: `${name} attaque le Héros de ${state.players[target.player].name}` });
   } else {

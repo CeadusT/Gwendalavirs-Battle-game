@@ -3,7 +3,7 @@
 Application à installer (Windows, macOS, Linux) pour jouer à **Gwendalavir’s Battle**, le TCG.
 Les decks se construisent dans le [deckbuilder](https://ceadust.github.io/Gwendalavirs-Battle/), puis s’importent ici.
 
-Version actuelle : **0.8**.
+Version actuelle : **0.9**.
 - Partie locale à deux joueurs sur le même ordinateur, **ou en ligne** : un joueur héberge et donne un code, l’autre le tape pour rejoindre.
 - Plateau façon Hearthstone et règles actuelles (mana légendaire, Spire qui monte seule, Interception).
 - Le set « D’un monde à l’autre » est intégré, avec un éditeur de deck.
@@ -28,7 +28,9 @@ Version actuelle : **0.8**.
 - **Réaction adverse** : le bouton passe la main à l’autre joueur pour qu’il joue une carte rapide avec sa mana restante.
 - **Ultime** : clic sur une légendaire en Spire 6 → « Jouer l’Ultime ».
 - **Effets automatiques** : jouer une carte, utiliser le pouvoir du Héros (son coût est sur le bouton), jouer un Ultime ou une capacité (clic sur la carte du terrain → menu) lance l’effet. Les déclencheurs (« quand un allié meurt… », « quand la Spire change… ») se résolvent seuls, dans l’ordre.
-- **Bac à sable (clic droit)** pour appliquer à la main les effets pas encore programmés : blessures, soins, ATK / PV, mots-clés, boucliers, Spire, pioche, déplacer une carte, engager / redresser, abandonner.
+- **Fenêtre de réponse** : quand l’adversaire attaque ou joue un Dessin, tu peux répondre avec une carte rapide (Blindage, Mur d’eau…) avant que ça se résolve.
+- **Historique** des cartes jouées, et la carte jouée par l’adversaire s’affiche au milieu quelques secondes.
+- Spire 6 : jouer un Ultime est obligatoire. Pas de soin au-delà des PV de départ. Plus de « bac à sable » (triche).
 - **Annuler** la dernière action (bouton ou Ctrl+Z) et **écran « passe l’ordinateur »** pour ne pas voir la main de l’autre.
 
 ## Jouer en ligne

@@ -138,7 +138,7 @@ export class Ctx {
     const cost = this.paradeCost(t.uid);
     if (cost > 0) {
       payMana(this.s, this.me, cost);
-      this.log(`Parade : ${cost} mana de plus pour cibler ${defOf(this.s, t.uid).name}.`);
+      this.log(`Parade : ${cost} volonté de plus pour cibler ${defOf(this.s, t.uid).name}.`);
     }
   }
 
@@ -332,7 +332,8 @@ function runRef(state: GameState, ref: EffectRef, answers: Answer[]): { state: G
 export function drive(state: GameState): GameState {
   let s = state;
   // Une interception en attente passe d'abord : les déclencheurs attendent la fin du combat.
-  while (s.phase !== 'over' && !s.resolving && !s.pending && s.queue.length) {
+  // Pendant une fenêtre de réponse, seuls les effets des cartes jouées en réponse se résolvent.
+  while (s.phase !== 'over' && !s.resolving && s.queue.length && (!s.pending || (s.pending.kind === 'respond' && s.queue[0].response))) {
     const [ref, ...rest] = s.queue;
     const base: GameState = { ...s, queue: rest };
     const result = runRef(base, ref, []);
@@ -468,7 +469,7 @@ export function abilityReason(state: GameState, uid: string, index: number): str
   if (cost.tap && card.exhausted) return 'Cette carte est déjà engagée.';
   if ((cost.tap || cost.sacrifice) && card.zone === 'board' && isAlly(state, uid) && state.cards[uid].enteredOnTurn === state.turn && !hasKeyword(state, uid, 'Fonceur')) return 'Il vient d’arriver : il pourra utiliser son effet au prochain tour.';
   if (cost.counter && card.counters <= 0) return 'Plus de compteur.';
-  if (cost.mana && manaAvailable(state, card.owner) < cost.mana) return `Il faut ${cost.mana} mana.`;
+  if (cost.mana && manaAvailable(state, card.owner) < cost.mana) return `Il faut ${cost.mana} volonté.`;
   return ability.condition?.(state, uid) ?? null;
 }
 

@@ -62,7 +62,7 @@ export function DeckEditor({ initial, onSave, onCancel }: Props) {
     setMessage(null);
     if (isHero(c)) return setHeroId(c.id);
     const q = counts.get(c.id) ?? 0;
-    if (isLegendCard(c) && legendCount >= RULES.manaCards) return setMessage(`${RULES.manaCards} légendaires maximum : ce sont tes cartes de mana.`);
+    if (isLegendCard(c) && legendCount >= RULES.manaCards) return setMessage(`${RULES.manaCards} légendaires maximum : ce sont tes cartes de volonté.`);
     if (q >= (c.unique || isLegendCard(c) ? 1 : COPY_LIMIT)) return setMessage(`${c.name} : ${c.unique || isLegendCard(c) ? '1 exemplaire' : `${COPY_LIMIT} exemplaires`} maximum.`);
     setCounts(new Map(counts).set(c.id, q + 1));
   };
@@ -121,7 +121,7 @@ export function DeckEditor({ initial, onSave, onCancel }: Props) {
             : <p className="editor-empty">Clique sur un Héros (filtre « Héros »).</p>}
         </div>
         <div className="editor-block">
-          <h3>Légendaires (mana) · {legendCount} / {RULES.manaCards}</h3>
+          <h3>Légendaires (volonté) · {legendCount} / {RULES.manaCards}</h3>
           {rows.filter(r => isLegendCard(r.card)).map(({ card }) => (
             <button key={card.id} className="editor-row" onClick={() => remove(card)} onMouseEnter={() => setZoom(card)} onMouseLeave={() => setZoom(null)}><span>{card.name}</span><b>×1</b></button>
           ))}

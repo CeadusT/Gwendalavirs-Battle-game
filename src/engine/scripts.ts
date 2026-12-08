@@ -241,8 +241,8 @@ const S: Record<string, CardScript> = {
   },
   'MA-094': { abilities: [{ label: 'Gagner 4 PV', cost: tapSelf, run: c => c.gain(4) }] }, // Artis Valpierre
   'proto-ewilan-v1-courant': { play: c => c.prevent(3) }, // Mur d'eau
-  'custom-1791480317487': { power: { cost: 1, label: 'Piocher (1 mana)', run: c => c.draw(1) } }, // Maître Duom
-  'custom-1791483154577': { abilities: [{ label: 'Sacrifier : +2 mana au prochain Dessin Éternel', cost: sacrificeSelf, run: c => { c.s.players[c.me].chroniquesTurn = c.s.turn; c.log('Le prochain Dessin qui devient Éternel ce tour donne 2 mana.'); } }] }, // Chroniques
+  'custom-1791480317487': { power: { cost: 1, label: 'Piocher (1 volonté)', run: c => c.draw(1) } }, // Maître Duom
+  'custom-1791483154577': { abilities: [{ label: 'Sacrifier : +2 volonté au prochain Dessin Éternel', cost: sacrificeSelf, run: c => { c.s.players[c.me].chroniquesTurn = c.s.turn; c.log('Le prochain Dessin qui devient Éternel ce tour donne 2 volonté.'); } }] }, // Chroniques
   'custom-1793118825990': { play: c => { for (const u of c.board(c.opp)) c.tap(u, true); } }, // Nova Hivernale
   'custom-1793119559091': { play: c => { if (c.at(2) && c.def) c.copyToken(c.def); } }, // Nuage protecteur
   'custom-1793123596496': { play: c => c.tap(c.pickCard('quel permanent adverse épuiser ?', ENEMY_PERM), c.at(1)) }, // Hypothermie
@@ -300,7 +300,7 @@ const S: Record<string, CardScript> = {
       const even = c.even;
       c.upOrDown();
       if (!even) return;
-      const uid = c.pickCard('renvoyer un de tes permanents en main pour gagner 1 mana ? (facultatif)', MY_PERM, true);
+      const uid = c.pickCard('renvoyer un de tes permanents en main pour gagner 1 volonté ? (facultatif)', MY_PERM, true);
       if (uid) { c.bounce(uid); c.tempMana(1); }
     },
   },
@@ -353,7 +353,7 @@ const S: Record<string, CardScript> = {
   'tslich-mur-schiste-v1': { play: c => c.prevent(2), abilities: [{ label: 'Prévenir 1 blessure', cost: tapSelf, run: c => c.prevent(1) }] }, // Forteresse d'écailles
   'custom-1791480214686': { // Edwin (Héros)
     power: {
-      cost: 1, label: '+1 ATK au Héros (1 mana)',
+      cost: 1, label: '+1 ATK au Héros (1 volonté)',
       run: c => {
         const sabre = c.s.players[c.me].sabre;
         c.heroAtk(sabre ? 2 : 1);
@@ -403,7 +403,7 @@ const S: Record<string, CardScript> = {
 
   /* ---------------- Foudre (Jaune) ---------------- */
   'MA-084': { play: c => c.upOrDown(), abilities: [{ label: 'Sacrifier : prochaine blessure +1', cost: sacrificeSelf, run: c => c.damageBonus(1) }] }, // Sphère Graphe
-  'proto-ewilan-v1-hero': { power: { cost: 1, label: '1 blessure (1 mana)', run: c => { c.hitChosen(1); } } }, // Ewilan
+  'proto-ewilan-v1-hero': { power: { cost: 1, label: '1 blessure (1 volonté)', run: c => { c.hitChosen(1); } } }, // Ewilan
   'proto-ewilan-v1-salim': { triggers: { dealtDamage: { when: (_s, x) => self(x), run: c => { if (c.confirm('Salim a infligé des blessures : monter d’une Spire ?')) c.spireBy(1); } } } }, // Salim
   'proto-ewilan-v1-etincelle': { play: c => { c.hitChosen(1); } }, // Étincelle hésitante
   'proto-ewilan-v1-foudre': { play: c => { const at3 = c.at(3); c.hit(c.enemyHero, 3); if (at3) c.spireBy(1); } }, // Foudre
@@ -425,7 +425,10 @@ const S: Record<string, CardScript> = {
     play: c => { const { dealt } = c.hitChosen(2, ANY_CHAR, 'inflige 2 blessures à quel allié ?'); if (dealt > 2) c.becomeEternal(true); },
     abilities: [{ label: '1 blessure', cost: tapSelf, run: c => { c.hitChosen(1); } }],
   },
-  'custom-1793557585607': { abilities: [{ label: 'Prochaine blessure +1', zone: 'mana', cost: tapSelf, run: c => c.damageBonus(1) }] }, // Catalyseur en surtension
+  'custom-1793557585607': { // Catalyseur en surtension : son Ultime le pose sur le terrain
+    play: c => { if (c.def) c.copyToken(c.def); },
+    abilities: [{ label: 'Prochaine blessure +1', cost: tapSelf, run: c => c.damageBonus(1) }],
+  },
   'custom-1793720558845': { play: c => { const at3 = c.at(3); c.prevent(2); if (at3) c.hitChosen(2); } }, // Paratonnerre improvisé
   'custom-1793721180797': { // Éveilleur de foudre
     play: c => {
@@ -516,7 +519,7 @@ const S: Record<string, CardScript> = {
       const uid = c.pickCard('quelle carte de l’Imagination adverse corrompre ?', { heroes: 'none', side: 'enemy', kind: 'mana' });
       if (!uid) return;
       c.s.cards[uid].corrupted = { by: c.me, until: untilMyNextTurn(c.s, c.me) };
-      c.log(`${c.cardName(uid)} est corrompue : l’utiliser pour la mana inflige 2 blessures.`);
+      c.log(`${c.cardName(uid)} est corrompue : l’utiliser comme volonté inflige 2 blessures.`);
       c.targetedMana();
     },
   },
@@ -617,7 +620,7 @@ const S: Record<string, CardScript> = {
     },
   },
   'custom-1796681086878': { // Sac marchombre
-    canPlay: (s, uid) => (faceDownLegends(s, s.cards[uid].owner) - (s.cards[uid].flipped ? 1 : 0) >= 1 ? null : 'Il faut une carte retournée dans ta zone de mana.'),
+    canPlay: (s, uid) => (faceDownLegends(s, s.cards[uid].owner) - (s.cards[uid].flipped ? 1 : 0) >= 1 ? null : 'Il faut une carte retournée dans ta zone de volonté.'),
     play: c => { if (c.def) { c.copyToken(c.def); c.log('Le Sac marchombre arrive en jeu : tes prochaines Dagues peuvent y devenir des compteurs.'); } },
   },
   'custom-1796571917269': { // Marchand
@@ -643,14 +646,14 @@ const S: Record<string, CardScript> = {
     play: c => {
       const at5 = c.at(5);
       c.spireTo(0);
-      c.untap(c.pickCard('redresser une de tes cartes de mana ?', { heroes: 'none', side: 'mine', kind: 'mana', exhausted: true }, true));
+      c.untap(c.pickCard('redresser une de tes cartes de volonté ?', { heroes: 'none', side: 'mine', kind: 'mana', exhausted: true }, true));
       if (at5) c.draw(2);
     },
   },
 
   /* ---------------- Neutre (Gris) ---------------- */
   'custom-1792498092051': { abilities: [{ label: 'Sacrifier : monter ou descendre', cost: sacrificeSelf, run: c => c.upOrDown() }] }, // Fragment (Spire)
-  'custom-1793469631186': { abilities: [{ label: 'Sacrifier : +1 mana', cost: sacrificeSelf, run: c => c.tempMana(1) }] }, // Fragment (mana)
+  'custom-1793469631186': { abilities: [{ label: 'Sacrifier : +1 volonté', cost: sacrificeSelf, run: c => c.tempMana(1) }] }, // Fragment (mana)
 };
 
 /* Cartes sans effet à programmer (Personnages simples, jetons) : rien à faire. */

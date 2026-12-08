@@ -46,10 +46,10 @@ describe('début de partie', () => {
     expect(s.players[1].spire).toBe(1);
   });
 
-  it('les 3 légendaires sont la mana ; il en manque ? des cartes « Mana » complètent', () => {
+  it('les 3 légendaires sont la mana ; il en manque ? des cartes « Volonté » complètent', () => {
     const s = createGame({ decks: [deckOf([]), deckOf([], false)], names: ['A', 'B'], seed: 1 });
     expect(s.players[0].mana.map(u => defOf(s, u).name)).toEqual(['Légendaire 1', 'Légendaire 2', 'Légendaire 3']);
-    expect(s.players[1].mana.map(u => defOf(s, u).name)).toEqual(['Mana', 'Mana', 'Mana']);
+    expect(s.players[1].mana.map(u => defOf(s, u).name)).toEqual(['Volonté', 'Volonté', 'Volonté']);
     expect(s.players[0].deck.some(u => defOf(s, u).name.startsWith('Légendaire'))).toBe(false);
   });
 
@@ -88,9 +88,24 @@ describe('tours', () => {
   });
 
   it('la Spire plafonne à 6', () => {
-    let s = start();
+    let s = start([deckOf([], false), deckOf([], false)]); // sans légendaires : pas d'Ultime obligatoire
     for (let i = 0; i < 20; i++) s = endTurn(s);
     expect(s.players[0].spire).toBe(6);
+  });
+
+  it('à la Spire 6, jouer un Ultime est obligatoire avant de finir son tour', () => {
+    let s = start();
+    s = structuredClone(s);
+    s.players[0].spire = 6;
+    expect(applyAction(s, { type: 'END_TURN' }).error).toMatch(/Ultime/);
+    s = act(s, { type: 'ULTIMATE', uid: s.players[0].mana[0] });
+    expect(applyAction(s, { type: 'END_TURN' }).error).toBeUndefined();
+  });
+
+  it('pas de soin au-delà des PV de départ', () => {
+    let s = start();
+    s = act(s, { type: 'ADJUST', target: { kind: 'hero', player: 0 }, stat: 'damage', delta: -5 });
+    expect(s.players[0].heroHealth).toBe(s.players[0].heroMaxHealth);
   });
 });
 
@@ -105,7 +120,7 @@ describe('mana', () => {
     s = act(s, { type: 'PLAY_CARD', uid });
     expect(manaAvailable(s, 0)).toBe(1);
     [s, uid] = give(s, 0, 'Géant');
-    expect(applyAction(s, { type: 'PLAY_CARD', uid }).error).toMatch(/Pas assez de mana/);
+    expect(applyAction(s, { type: 'PLAY_CARD', uid }).error).toMatch(/Pas assez de volonté/);
     s = endTurn(endTurn(s));
     expect(manaAvailable(s, 0)).toBe(3);
   });
