@@ -11,7 +11,7 @@
 import type { CardDef } from './types';
 
 export const KEYWORDS = [
-  'Fonceur', 'Interception', 'Vigueur', 'Robuste', 'Portée', 'Immunité au combat', 'Éternel',
+  'Fonceur', 'Interception', 'Vigueur', 'Robuste', 'Portée', 'Immunité au combat', 'Hiatus', 'Inciblable', 'Éternel',
 ] as const;
 export type Keyword = (typeof KEYWORDS)[number];
 
@@ -22,6 +22,8 @@ export const KEYWORD_HELP: Record<Keyword, string> = {
   Robuste: 'Chaque blessure subie est réduite de 1.',
   Portée: 'La cible ne peut pas répliquer.',
   'Immunité au combat': 'Ne subit aucune blessure en combat.',
+  Hiatus: 'Ne peut pas être ciblée par des Dessins.',
+  Inciblable: 'Ne peut pas être ciblée par des Dessins ni attaquée.',
   Éternel: 'Le Dessin reste en jeu.',
 };
 
@@ -99,7 +101,7 @@ export function cardKeywords(def: CardDef, spire: number, fromImagination = fals
   return list;
 }
 
-export const arrivesExhausted = (def: CardDef) => /Arrive engagée?/i.test(plainText(def.text));
+export const arrivesExhausted = (def: CardDef) => /Arrive (engagée?|épuisée?)/i.test(plainText(def.text));
 export const isWeapon = (def: CardDef) => /Equipement Héroïque|Équipement Héroïque/i.test(def.subtype);
 export const grantsHeroReach = (def: CardDef) => isWeapon(def) && /Portée/.test(plainText(def.text));
 

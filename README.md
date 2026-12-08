@@ -3,10 +3,11 @@
 Application à installer (Windows, macOS, Linux) pour jouer à **Gwendalavir’s Battle**, le TCG.
 Les decks se construisent dans le [deckbuilder](https://ceadust.github.io/Gwendalavirs-Battle/), puis s’importent ici.
 
-Version actuelle : **0.5**.
+Version actuelle : **0.6**.
 - Partie locale à deux joueurs sur le même ordinateur.
-- Nouveau plateau façon Hearthstone et nouvelles règles (mana légendaire, Spire qui monte seule, Interception).
-- Les effets des cartes s’appliquent encore à la main (clic droit).
+- Plateau façon Hearthstone et règles actuelles (mana légendaire, Spire qui monte seule, Interception).
+- Le set « D’un monde à l’autre » est intégré, avec un éditeur de deck.
+- **Les effets des cartes du set 1 s’appliquent tout seuls** : blessures, pioche, jetons, Spire, déclencheurs, pouvoirs des Héros, Ultimes, capacités activées. Quand un effet demande un choix (une cible, une option, des cartes), une question s’affiche et les cibles possibles s’allument en doré.
 
 ## Ce qui marche déjà
 
@@ -25,6 +26,7 @@ Version actuelle : **0.5**.
 - **Interception** : quand ton Héros est attaqué, une fenêtre te propose les cartes qui peuvent intercepter.
 - **Réaction adverse** : le bouton passe la main à l’autre joueur pour qu’il joue une carte rapide avec sa mana restante.
 - **Ultime** : clic sur une légendaire en Spire 6 → « Jouer l’Ultime ».
+- **Effets automatiques** : jouer une carte, utiliser le pouvoir du Héros (son coût est sur le bouton), jouer un Ultime ou une capacité (clic sur la carte du terrain → menu) lance l’effet. Les déclencheurs (« quand un allié meurt… », « quand la Spire change… ») se résolvent seuls, dans l’ordre.
 - **Bac à sable (clic droit)** pour appliquer à la main les effets pas encore programmés : blessures, soins, ATK / PV, mots-clés, boucliers, Spire, pioche, déplacer une carte, engager / redresser, abandonner.
 - **Annuler** la dernière action (bouton ou Ctrl+Z) et **écran « passe l’ordinateur »** pour ne pas voir la main de l’autre.
 

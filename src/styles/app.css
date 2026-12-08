@@ -1149,3 +1149,27 @@ h2 {
   pointer-events: none;
   filter: drop-shadow(0 20px 40px rgba(0,0,0,.8));
 }
+
+/* ---------- Questions des effets ---------- */
+.ask { position: absolute; left: 50%; top: 468px; transform: translateX(-50%); z-index: 40; min-width: 520px; max-width: 980px;
+  background: rgba(16, 22, 32, .94); border: 2px solid #e8c25a; border-radius: 14px; padding: 10px 22px; text-align: center;
+  color: #f3ead2; box-shadow: 0 10px 40px rgba(0,0,0,.55); }
+.ask-who { font-size: 14px; letter-spacing: .08em; text-transform: uppercase; color: #e8c25a; }
+.ask-prompt { font-size: 20px; font-weight: 700; margin: 4px 0; }
+.ask-sub { font-size: 15px; opacity: .8; }
+.ask-cards { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; margin-top: 10px; max-height: 360px; overflow: auto; }
+.ask-cards button { border: 0; background: none; padding: 0; cursor: pointer; }
+.ask-buttons { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; margin-top: 8px; }
+.ask-buttons:empty { display: none; }
+/* Cibles possibles d'un effet : halo doré qui pulse. */
+.is-choice { cursor: pointer; }
+.slot.is-choice .card, .leg.is-choice .card, .hand-card.is-choice .card { animation: choicePulse 1.1s ease-in-out infinite; }
+.portrait.is-choice { animation: choicePortrait 1.1s ease-in-out infinite; }
+@keyframes choicePulse {
+  0%, 100% { box-shadow: 0 0 0 5px #ffd75e, 0 0 30px 6px rgba(255, 215, 94, .95); }
+  50% { box-shadow: 0 0 0 5px rgba(255, 215, 94, .55), 0 0 14px 2px rgba(255, 215, 94, .5); }
+}
+@keyframes choicePortrait {
+  0%, 100% { box-shadow: 0 0 0 4px #3a2611, 0 0 0 9px #ffd75e, 0 0 36px 8px rgba(255, 215, 94, .95); }
+  50% { box-shadow: 0 0 0 4px #3a2611, 0 0 0 9px rgba(255, 215, 94, .55), 0 0 16px 2px rgba(255, 215, 94, .5); }
+}

@@ -1,84 +1,54 @@
 /* ==========================================================================
    Moteur de jeu : création d'une partie et application des actions.
    applyAction() ne modifie jamais l'état reçu : il en renvoie une copie.
+   Les effets des cartes sont dans effects.ts (cadre) et scripts.ts (cartes).
    ========================================================================== */
 
-import type { Action, ActionResult, Attacker, CardDef, CardInstance, DeckList, GameState, LogKind, PlayerIndex, PlayerState, Target, Zone } from './types';
+import type { Action, ActionResult, Attacker, CardDef, DeckList, GameState, PlayerIndex, PlayerState, Target } from './types';
 import { HERO_ATTACKER } from './types';
-import { HERO_TYPE, RULES, typeCategory, type Category } from './rules';
-import { activeText, arrivesExhausted, cardKeywords, grantsHeroReach, isLegendDef, isQuick, isWeapon } from './keywords';
+import { HERO_TYPE, RULES } from './rules';
+import { activeText, cardKeywords, isLegendDef, isQuick } from './keywords';
 import { shuffle } from './rng';
+import {
+  attackOf, categoryOf, changeSpire, checkDeaths, clampSpire, costOf, dealDamage, defOf, drawCards, emit, enterBoard, hasKeyword, healHero,
+  heroAttackOf, heroHasReach, isAlly, isSummoningSick, log, manaAvailable, moveTo, newCardInstance, other, payMana, resetCard, spireLocked, endGame,
+  destroyCard, weaponsOf,
+} from './core';
+import { abilityReason, answer, drive, extraPlayReason, heroPowerOf, pushEffect, putIntoPlay, scriptOf } from './effects';
 
-const ZONES = ['deck', 'hand', 'board', 'mana', 'discard', 'aside'] as const;
+export {
+  attackOf, categoryOf, defOf, faceDownLegends, hasKeyword, healthOf, heroAttackOf, heroDefOf, isAlly, isSummoningSick, manaAvailable, manaTotal, other,
+  costOf,
+} from './core';
+export { abilitiesOf, isAutomated, manualNote, heroPowerOf } from './effects';
 
-/* ---------- Lecture de l'état ---------- */
+/* ---------- Ce qu'on peut faire ---------- */
 
-export const other = (p: PlayerIndex): PlayerIndex => (p === 0 ? 1 : 0);
-export const defOf = (state: GameState, uid: string): CardDef => state.defs[state.cards[uid].defId];
-/** Catégorie d'une carte : une arme (Equipement Héroïque) est toujours un Objet. */
-export const categoryOf = (def: CardDef): Category => (isWeapon(def) ? 'object' : typeCategory(def.type));
-const hasStats = (def: CardDef) => def.attack > 0 || def.health > 0;
-export const hasKeyword = (state: GameState, uid: string, keyword: string) => state.cards[uid]?.keywords.includes(keyword) ?? false;
-
-/** Carte qui combat : un Personnage, ou un Dessin Éternel qui a des ATK/PV. */
-export function isAlly(state: GameState, uid: string): boolean {
-  const card = state.cards[uid];
-  const def = defOf(state, uid);
-  return categoryOf(def) === 'ally' || (card.eternal && hasStats(def));
-}
-
-export function attackOf(state: GameState, uid: string): number {
-  return Math.max(0, defOf(state, uid).attack + state.cards[uid].attackBonus);
-}
-
-export function healthOf(state: GameState, uid: string): number {
-  const card = state.cards[uid];
-  return defOf(state, uid).health + card.healthBonus - card.damage;
-}
-
-export const weaponsOf = (state: GameState, player: PlayerIndex) => state.players[player].board.filter(uid => isWeapon(defOf(state, uid)));
-export const heroDefOf = (state: GameState, player: PlayerIndex): CardDef | null => {
-  const id = state.players[player].heroDefId;
-  return id ? state.defs[id] : null;
-};
-
-/** ATK du Héros : sa carte + ses armes + les bonus jusqu'à la fin du tour. */
-export function heroAttackOf(state: GameState, player: PlayerIndex): number {
-  const p = state.players[player];
-  const base = heroDefOf(state, player)?.attack ?? 0;
-  return Math.max(0, base + p.heroAttackBonus + weaponsOf(state, player).reduce((n, uid) => n + attackOf(state, uid), 0));
-}
-export const heroHasReach = (state: GameState, player: PlayerIndex) => weaponsOf(state, player).some(uid => grantsHeroReach(defOf(state, uid)));
-
-/** Mana disponible : cartes de mana redressées (face cachée comprises, elles restent de la mana). */
-export const manaAvailable = (state: GameState, player: PlayerIndex) => state.players[player].mana.filter(uid => !state.cards[uid].exhausted).length;
-export const manaTotal = (state: GameState, player: PlayerIndex) => state.players[player].mana.length;
-
-/** Le Personnage vient d'arriver : il ne peut ni attaquer ni utiliser son effet ce tour-ci. */
-export const isSummoningSick = (state: GameState, uid: string) =>
-  RULES.summoningSickness && state.cards[uid].enteredOnTurn === state.turn && isAlly(state, uid) && !hasKeyword(state, uid, 'Fonceur');
+const busy = (state: GameState) => !!state.resolving || !!state.pending;
 
 /** Pourquoi une carte ne peut pas être jouée (null = elle peut l'être). */
 export function cannotPlayReason(state: GameState, uid: string): string | null {
   const card = state.cards[uid];
   if (!card) return 'Carte introuvable.';
   if (state.phase !== 'playing') return state.phase === 'mulligan' ? 'Termine d’abord le mulligan.' : 'La partie est terminée.';
+  if (busy(state)) return 'Un effet est en cours : réponds d’abord à la question.';
   if (card.zone !== 'hand') return "Cette carte n'est pas dans ta main.";
   const def = defOf(state, uid);
   if (card.owner !== state.active && !isQuick(def)) return "Ce n'est pas ton tour (seules les cartes rapides se jouent pendant le tour adverse).";
   const player = state.players[card.owner];
   const keywords = cardKeywords(def, player.spire);
   const permanent = categoryOf(def) !== 'drawing' || keywords.includes('Éternel');
-  if (permanent && player.board.length >= RULES.boardSlots) return `Ton terrain est plein (${RULES.boardSlots} emplacements).`;
+  if (categoryOf(def) !== 'drawing' && player.board.length >= RULES.boardSlots) return `Ton terrain est plein (${RULES.boardSlots} emplacements).`;
   if (permanent && def.unique && player.board.some(u => state.cards[u].defId === card.defId)) return `${def.name} est unique : un exemplaire est déjà sur le terrain.`;
-  if (def.spire > manaAvailable(state, card.owner)) return `Pas assez de mana : il faut ${def.spire}, il t’en reste ${manaAvailable(state, card.owner)}.`;
-  return null;
+  const cost = costOf(state, uid);
+  if (cost > manaAvailable(state, card.owner)) return `Pas assez de mana : il faut ${cost}, il t’en reste ${manaAvailable(state, card.owner)}.`;
+  return extraPlayReason(state, uid);
 }
 
 /** Pourquoi une carte du terrain (ou le Héros, attacker = 'hero') ne peut pas attaquer. */
 export function cannotAttackReason(state: GameState, attacker: Attacker): string | null {
   if (state.phase !== 'playing') return 'La partie est terminée.';
-  if (state.pending) return 'Une interception est en attente.';
+  if (busy(state)) return 'Un effet est en cours : réponds d’abord à la question.';
   if (attacker === HERO_ATTACKER) {
     if (heroAttackOf(state, state.active) <= 0) return "Ton Héros n'a pas d'ATK.";
     if (state.players[state.active].heroExhausted) return 'Ton Héros est engagé.';
@@ -90,6 +60,7 @@ export function cannotAttackReason(state: GameState, attacker: Attacker): string
   if (!isAlly(state, attacker)) return 'Seuls les Personnages peuvent attaquer.';
   if (attackOf(state, attacker) <= 0) return "Ce Personnage n'a pas d'attaque.";
   if (card.exhausted) return 'Cette carte est engagée.';
+  if (card.noAttackTurn === state.turn) return 'Il ne peut pas attaquer ce tour-ci.';
   if (isSummoningSick(state, attacker)) return 'Il vient d’arriver : il pourra attaquer au prochain tour.';
   return null;
 }
@@ -102,6 +73,8 @@ export function cannotTargetReason(state: GameState, target: Target): string | n
   if (!card || card.zone !== 'board' || card.owner !== enemy) return 'Cible invalide.';
   if (!isAlly(state, target.uid)) return 'Seuls les Personnages peuvent être attaqués.';
   if (!card.exhausted) return 'Cette carte est redressée : on ne peut attaquer que les cartes engagées.';
+  if (hasKeyword(state, target.uid, 'Inciblable')) return 'Inciblable : cette carte ne peut pas être attaquée.';
+  if (state.players[enemy].untargetableUntil >= state.turn) return 'Fumigènes : ses permanents ne peuvent pas être ciblés.';
   return null;
 }
 
@@ -127,12 +100,25 @@ export function cannotUseReason(state: GameState, uid: string): string | null {
 export function cannotUltimateReason(state: GameState, uid: string): string | null {
   const card = state.cards[uid];
   if (state.phase !== 'playing') return 'La partie n’est pas en cours.';
+  if (busy(state)) return 'Un effet est en cours.';
   if (!card || card.zone !== 'mana') return 'Seules les légendaires de la zone de mana se jouent en Ultime.';
   if (card.owner !== state.active) return "Ce n'est pas ton tour.";
   if (card.flipped) return 'Cet Ultime a déjà été joué.';
   if (!isLegendDef(defOf(state, uid))) return 'Cette carte de mana n’a pas d’Ultime.';
   const spire = state.players[card.owner].spire;
   if (spire < RULES.ultimateSpire) return `L’Ultime se joue à la Spire ${RULES.ultimateSpire} (tu es à ${spire}).`;
+  return scriptOf(defOf(state, uid))?.canPlay?.(state, uid) ?? null;
+}
+
+export function cannotHeroPowerReason(state: GameState, player: PlayerIndex): string | null {
+  const p = state.players[player];
+  if (state.phase !== 'playing') return 'La partie n’est pas en cours.';
+  if (busy(state)) return 'Un effet est en cours.';
+  if (!p.heroDefId) return "Tu n'as pas de Héros.";
+  if (player !== state.active) return "Ce n'est pas ton tour.";
+  if (p.heroPowerTurn === state.turn) return 'Le pouvoir du Héros a déjà été utilisé ce tour-ci.';
+  const power = heroPowerOf(state, player);
+  if (power && power.cost > manaAvailable(state, player)) return `Il faut ${power.cost} mana.`;
   return null;
 }
 
@@ -153,19 +139,18 @@ const MANA_PLACEHOLDER: CardDef = {
 
 export function createGame({ decks, names, seed, firstPlayer = 0 }: NewGameOptions): GameState {
   const defs: Record<string, CardDef> = {};
-  const cards: Record<string, CardInstance> = {};
+  const cards: GameState['cards'] = {};
   let rng = seed >>> 0;
   let counter = 0;
-  const newCard = (defId: string, owner: PlayerIndex, zone: Zone): string => {
+  const newCard = (defId: string, owner: PlayerIndex, zone: 'deck' | 'mana'): string => {
     const uid = `c${++counter}`;
-    cards[uid] = { uid, defId, owner, zone, damage: 0, attackBonus: 0, healthBonus: 0, exhausted: false, enteredOnTurn: 0, keywords: [], eternal: false, flipped: false };
+    cards[uid] = newCardInstance(uid, defId, owner, zone);
     return uid;
   };
 
   const players = decks.map((deck, index): PlayerState => {
     const owner = index as PlayerIndex;
-    // Définitions préfixées par le joueur : deux decks peuvent contenir des cartes
-    // de même id mais de contenu différent (versions modifiées).
+    // Définitions préfixées par le joueur : deux decks peuvent contenir des cartes de même id mais de contenu différent.
     const register = (def: CardDef) => {
       const key = `p${owner}:${def.id}`;
       defs[key] = def;
@@ -190,14 +175,16 @@ export function createGame({ decks, names, seed, firstPlayer = 0 }: NewGameOptio
     const order = owner === firstPlayer ? 0 : 1;
     return {
       index: owner, name: names[index], heroDefId, heroHealth, heroMaxHealth: heroHealth,
-      heroExhausted: false, heroAttackBonus: 0, shields: 0, heroPowerTurn: 0,
+      heroExhausted: false, heroAttackBonus: 0, shields: 0, heroPowerTurn: 0, heroTriggerTurn: 0,
+      prevent: 0, preventUntil: 0, fortress: false, damageBonus: 0, damageBonusTurn: 0, tempMana: 0, tempManaTurn: 0, freePlayTurn: 0, noHealTurn: 0,
+      spireLockUntil: 0, spireWatch: [], untargetableUntil: 0, nextCharBuff: null, heroNoRiposteTurn: 0, sabre: false, chroniquesTurn: 0, tiersTurn: 0, tiersCount: 0,
       spire: RULES.startingSpire[order], turnsPlayed: 0, mulliganDone: false,
       deck: shuffled, hand: [], board: [], mana, discard: [], aside: [],
     };
   }) as [PlayerState, PlayerState];
 
   const state: GameState = {
-    turn: 0, active: firstPlayer, firstPlayer, phase: 'mulligan', mulliganPlayer: firstPlayer, pending: null, winner: null,
+    turn: 0, active: firstPlayer, firstPlayer, phase: 'mulligan', mulliganPlayer: firstPlayer, pending: null, queue: [], resolving: null, winner: null,
     players, cards, defs, rng, log: [],
   };
   log(state, null, 'info', `La partie commence. ${players[firstPlayer].name} joue en premier.`);
@@ -209,9 +196,17 @@ export function createGame({ decks, names, seed, firstPlayer = 0 }: NewGameOptio
 /* ---------- Actions ---------- */
 
 export function applyAction(previous: GameState, action: Action): ActionResult {
+  const result = applyRaw(previous, action);
+  if (result.error) return result;
+  return { state: drive(result.state) };
+}
+
+function applyRaw(previous: GameState, action: Action): ActionResult {
   const sandbox = ['ADJUST', 'MOVE', 'KEYWORD', 'TAP', 'DRAW'].includes(action.type);
   if (previous.phase === 'over' && !sandbox) return { state: previous, error: 'La partie est terminée.' };
   if (previous.phase === 'mulligan' && action.type !== 'MULLIGAN' && action.type !== 'CONCEDE') return { state: previous, error: 'Termine d’abord le mulligan.' };
+  if (previous.resolving && action.type !== 'CHOOSE' && action.type !== 'CONCEDE' && !sandbox) return { state: previous, error: 'Réponds d’abord à la question en cours.' };
+  if (action.type === 'CHOOSE') return answer(previous, action.answer);
   const state = structuredClone(previous);
   const fail = (error: string): ActionResult => ({ state: previous, error });
 
@@ -247,19 +242,16 @@ export function applyAction(previous: GameState, action: Action): ActionResult {
       const card = state.cards[action.uid];
       const def = defOf(state, action.uid);
       const player = state.players[card.owner];
-      payMana(state, card.owner, def.spire);
-      const spire = player.spire;
-      const keywords = cardKeywords(def, spire);
-      const cost = def.spire ? ` (${def.spire} mana)` : '';
-      if (categoryOf(def) === 'drawing') {
-        const eternal = keywords.includes('Éternel');
-        if (eternal) enterBoard(state, card, keywords, true);
-        else moveTo(state, card, 'discard');
-        log(state, card.owner, 'play', `${player.name} lance ${def.name}${cost}, à la Spire ${spire}${eternal ? ' : il reste en jeu (Éternel)' : ''}. Effet à appliquer.`);
-      } else {
-        enterBoard(state, card, keywords, false);
-        log(state, card.owner, 'play', `${player.name} pose ${def.name}${cost}${card.exhausted ? ' (arrive engagé)' : ''}.`);
+      const cost = costOf(state, action.uid);
+      payMana(state, card.owner, cost);
+      // Compteur d'effets « Spire X » réussis ce tour (Alignement astral).
+      if (activeText(def, player.spire).tier) {
+        if (player.tiersTurn !== state.turn) { player.tiersTurn = state.turn; player.tiersCount = 0; }
+        player.tiersCount += 1;
       }
+      log(state, card.owner, 'play', `${player.name} joue ${def.name}${cost ? ` (${cost} mana)` : ''}, à la Spire ${player.spire}.`);
+      putIntoPlay(state, action.uid);
+      emit(state, { type: 'played', player: card.owner, uid: action.uid, defId: card.defId, amount: cost });
       return { state };
     }
 
@@ -269,7 +261,10 @@ export function applyAction(previous: GameState, action: Action): ActionResult {
       const me = state.active;
       const enemy = other(me);
       if (action.attacker === HERO_ATTACKER) state.players[me].heroExhausted = true;
-      else state.cards[action.attacker].exhausted = true;
+      else {
+        state.cards[action.attacker].exhausted = true;
+        emit(state, { type: 'attacked', player: me, uid: action.attacker, defId: state.cards[action.attacker].defId });
+      }
       // Attaque sur le Héros : le défenseur peut intercepter avec une carte redressée qui a Interception.
       if (action.target.kind === 'hero' && interceptorsOf(state, enemy).length) {
         state.pending = { kind: 'intercept', attacker: action.attacker, defender: enemy };
@@ -295,6 +290,21 @@ export function applyAction(previous: GameState, action: Action): ActionResult {
       return { state };
     }
 
+    case 'ABILITY': {
+      const reason = abilityReason(state, action.uid, action.index);
+      if (reason) return fail(reason);
+      const card = state.cards[action.uid];
+      const ability = scriptOf(defOf(state, action.uid))!.abilities![action.index];
+      const owner = card.owner;
+      const ref = { kind: 'ability' as const, player: owner, uid: action.uid, defId: card.defId, spire: state.players[owner].spire, ability: action.index };
+      log(state, owner, 'play', `${defOf(state, action.uid).name} : ${ability.label}.`);
+      if (ability.cost?.counter) card.counters -= 1;
+      if (ability.cost?.tap) card.exhausted = true;
+      if (ability.cost?.sacrifice) destroyCard(state, action.uid, owner);
+      pushEffect(state, ref);
+      return { state };
+    }
+
     case 'TAP': {
       const { target, mode } = action;
       const engaged = mode !== 'disengage';
@@ -302,7 +312,7 @@ export function applyAction(previous: GameState, action: Action): ActionResult {
         const p = state.players[target.player];
         if (mode === 'use' && p.heroExhausted) return fail('Le Héros est déjà engagé.');
         p.heroExhausted = engaged;
-        log(state, target.player, mode === 'use' ? 'play' : 'manual', mode === 'use' ? `Le Héros de ${p.name} utilise son pouvoir. Effet à appliquer.` : `Héros de ${p.name} ${engaged ? 'engagé' : 'redressé'} (manuel).`);
+        log(state, target.player, mode === 'use' ? 'play' : 'manual', mode === 'use' ? `Le Héros de ${p.name} s’engage. Effet à appliquer.` : `Héros de ${p.name} ${engaged ? 'engagé' : 'redressé'} (manuel).`);
         return { state };
       }
       const card = state.cards[target.uid];
@@ -318,12 +328,18 @@ export function applyAction(previous: GameState, action: Action): ActionResult {
     }
 
     case 'HERO_POWER': {
+      const reason = cannotHeroPowerReason(state, action.player);
+      if (reason) return fail(reason);
       const p = state.players[action.player];
-      if (state.phase !== 'playing') return fail('La partie n’est pas en cours.');
-      if (!p.heroDefId) return fail("Tu n'as pas de Héros.");
-      if (p.heroPowerTurn === state.turn) return fail('Le pouvoir du Héros a déjà été utilisé ce tour-ci.');
+      const power = heroPowerOf(state, action.player);
       p.heroPowerTurn = state.turn;
-      log(state, action.player, 'play', `${p.name} utilise le pouvoir de ${state.defs[p.heroDefId].name}. Effet à appliquer.`);
+      if (!power) {
+        log(state, action.player, 'play', `${p.name} utilise le pouvoir de ${state.defs[p.heroDefId!].name}. Effet à appliquer.`);
+        return { state };
+      }
+      payMana(state, action.player, power.cost);
+      log(state, action.player, 'play', `${p.name} utilise le pouvoir de ${state.defs[p.heroDefId!].name} : ${power.label}.`);
+      pushEffect(state, { kind: 'power', player: action.player, uid: null, defId: p.heroDefId, spire: p.spire });
       return { state };
     }
 
@@ -332,31 +348,43 @@ export function applyAction(previous: GameState, action: Action): ActionResult {
       if (reason) return fail(reason);
       const card = state.cards[action.uid];
       const p = state.players[card.owner];
+      const spire = p.spire;
       card.flipped = true;
-      log(state, card.owner, 'play', `${p.name} joue l’Ultime ${defOf(state, action.uid).name} ! Effet à appliquer.`);
-      if (RULES.spireAfterUltimate !== null) {
+      log(state, card.owner, 'play', `${p.name} joue l’Ultime ${defOf(state, action.uid).name} !`);
+      if (RULES.spireAfterUltimate !== null && !spireLocked(state)) {
         const before = p.spire;
         p.spire = clampSpire(RULES.spireAfterUltimate);
-        log(state, card.owner, 'spire', `${p.name} redescend : Spire ${before} → ${p.spire}.`);
+        if (p.spire !== before) {
+          log(state, card.owner, 'spire', `${p.name} redescend : Spire ${before} → ${p.spire}.`);
+          emit(state, { type: 'spireChanged', player: card.owner, amount: p.spire - before });
+        }
       }
+      pushEffect(state, { kind: 'ultimate', player: card.owner, uid: action.uid, defId: card.defId, spire });
       return { state };
     }
 
     case 'END_TURN': {
       if (state.pending) return fail('Une interception est en attente.');
-      const p = state.players[state.active];
+      const me = state.active;
+      const p = state.players[me];
       const excess = p.hand.length - RULES.handLimit;
       if (excess > 0) {
         const discard = [...new Set(action.discard ?? [])].filter(u => p.hand.includes(u));
         if (discard.length !== excess) return fail(`Main pleine : défausse ${excess} carte${excess > 1 ? 's' : ''} (${RULES.handLimit} maximum).`);
         for (const u of discard) moveTo(state, state.cards[u], 'discard');
-        log(state, p.index, 'info', `${p.name} défausse ${excess} carte${excess > 1 ? 's' : ''} (main limitée à ${RULES.handLimit}).`);
+        log(state, me, 'info', `${p.name} défausse ${excess} carte${excess > 1 ? 's' : ''} (main limitée à ${RULES.handLimit}).`);
       }
-      p.heroAttackBonus = 0;
-      // Vigueur : se redresse à la fin du tour de son propriétaire.
-      for (const uid of p.board) if (hasKeyword(state, uid, 'Vigueur')) state.cards[uid].exhausted = false;
-      log(state, p.index, 'turn', `${p.name} termine son tour.`);
-      startTurn(state, other(state.active));
+      // Forteresse imprenable : à la fin du tour adverse, les blessures non prévenues reviennent à l'adversaire.
+      const foe = state.players[other(me)];
+      if (foe.fortress && foe.preventUntil <= state.turn) {
+        if (foe.prevent > 0) dealDamage(state, { kind: 'hero', player: me }, foe.prevent, { reason: 'Forteresse imprenable' });
+        foe.fortress = false;
+        foe.prevent = 0;
+      }
+      endOfTurnCleanup(state, me);
+      log(state, me, 'turn', `${p.name} termine son tour.`);
+      if (state.phase === 'over') return { state };
+      startTurn(state, other(me));
       return { state };
     }
 
@@ -370,11 +398,8 @@ export function applyAction(previous: GameState, action: Action): ActionResult {
       const { target, stat, delta } = action;
       if (target.kind === 'hero') {
         const player = state.players[target.player];
-        if (stat === 'spire') {
-          const before = player.spire;
-          player.spire = clampSpire(player.spire + delta);
-          log(state, target.player, 'spire', `${player.name} : Spire ${before} → ${player.spire} (effet).`);
-        } else if (stat === 'shields') {
+        if (stat === 'spire') changeSpire(state, target.player, delta, 'manuel');
+        else if (stat === 'shields') {
           player.shields = Math.max(0, player.shields + delta);
           log(state, target.player, 'manual', `${player.name} : ${player.shields} bouclier${player.shields > 1 ? 's' : ''}.`);
         } else if (stat === 'heroAttack') {
@@ -382,10 +407,8 @@ export function applyAction(previous: GameState, action: Action): ActionResult {
           log(state, target.player, 'manual', `Héros de ${player.name} : ATK ${delta > 0 ? '+' : ''}${delta} jusqu’à la fin du tour.`);
         } else {
           const heal = stat === 'damage' ? -delta : delta;
-          if (heal > 0) {
-            player.heroHealth += heal;
-            log(state, target.player, 'manual', `Le Héros de ${player.name} est soigné de ${heal} (reste ${player.heroHealth}).`);
-          } else damageHero(state, target.player, -heal, `Le Héros de ${player.name} subit des blessures`);
+          if (heal > 0) healHero(state, target.player, heal);
+          else dealDamage(state, target, -heal, { reason: 'Manuel' });
         }
         return { state };
       }
@@ -411,15 +434,16 @@ export function applyAction(previous: GameState, action: Action): ActionResult {
       const card = state.cards[action.uid];
       if (!card || card.zone === 'mana') return fail('Cette carte ne peut pas être déplacée.');
       const labels = { deck: 'sur le deck', hand: 'en main', board: 'sur le terrain', discard: 'dans la défausse' } as const;
+      const name = defOf(state, card.uid).name;
       if (action.to === 'board') {
         if (state.players[card.owner].board.length >= RULES.boardSlots && card.zone !== 'board') return fail(`Le terrain est plein (${RULES.boardSlots} emplacements).`);
         const def = defOf(state, card.uid);
         enterBoard(state, card, cardKeywords(def, state.players[card.owner].spire), categoryOf(def) === 'drawing');
       } else {
         moveTo(state, card, action.to);
-        resetCard(card);
+        if (state.cards[card.uid]) resetCard(card);
       }
-      log(state, card.owner, 'manual', `${defOf(state, card.uid).name} est placée ${labels[action.to]} (manuel).`);
+      log(state, card.owner, 'manual', `${name} est placée ${labels[action.to]} (manuel).`);
       return { state };
     }
 
@@ -428,11 +452,11 @@ export function applyAction(previous: GameState, action: Action): ActionResult {
       return { state };
     }
   }
+  return fail('Action inconnue.');
 }
 
 /* ---------- Étapes internes (modifient l'état copié) ---------- */
 
-const clampSpire = (value: number) => Math.max(RULES.spireMin, Math.min(RULES.spireMax, value));
 
 function attackerName(state: GameState, attacker: Attacker) {
   return attacker === HERO_ATTACKER ? `Le Héros de ${state.players[state.active].name}` : defOf(state, attacker).name;
@@ -444,146 +468,58 @@ function resolveAttack(state: GameState, attacker: Attacker, target: Target) {
   const byHero = attacker === HERO_ATTACKER;
   const name = attackerName(state, attacker);
   const power = byHero ? heroAttackOf(state, me) : attackOf(state, attacker);
+  const source = byHero ? null : attacker;
   if (target.kind === 'hero') {
-    damageHero(state, target.player, power, `${name} attaque le Héros de ${state.players[target.player].name}`);
+    dealDamage(state, target, power, { by: me, source, combat: true, reason: `${name} attaque le Héros de ${state.players[target.player].name}` });
   } else {
     const defender = target.uid;
     const riposte = canRiposte(state, defender, attacker);
     log(state, me, 'attack', `${name} attaque ${defOf(state, defender).name}${riposte ? ', qui réplique' : ''}.`);
     const back = riposte ? attackOf(state, defender) : 0;
-    damageCard(state, defender, power, true);
+    dealDamage(state, target, power, { by: me, source, combat: true, reason: name });
     if (riposte) {
-      if (byHero) damageHero(state, me, back, `${defOf(state, defender).name} réplique`);
-      else damageCard(state, attacker, back, true);
+      if (byHero) dealDamage(state, { kind: 'hero', player: me }, back, { by: other(me), source: defender, combat: true, reason: `${defOf(state, defender).name} réplique` });
+      else dealDamage(state, { kind: 'card', uid: attacker }, back, { by: other(me), source: defender, combat: true, reason: `${defOf(state, defender).name} réplique` });
     }
   }
   // Une arme perd 1 point de durabilité à chaque attaque du Héros.
   if (byHero) for (const uid of weaponsOf(state, me)) if (attackOf(state, uid) > 0) state.cards[uid].damage += 1;
-  checkDeaths(state);
+  checkDeaths(state, { attacker, player: me });
 }
 
-/** Paie un coût en engageant des cartes de mana redressées. */
-function payMana(state: GameState, player: PlayerIndex, amount: number) {
-  let left = amount;
-  for (const uid of state.players[player].mana) {
-    if (left <= 0) break;
-    if (!state.cards[uid].exhausted) {
-      state.cards[uid].exhausted = true;
-      left--;
+/** Fin du tour : bonus « jusqu'à la fin du tour » retirés, Vigueur et Maniel se redressent. */
+function endOfTurnCleanup(state: GameState, me: PlayerIndex) {
+  const p = state.players[me];
+  p.heroAttackBonus = 0;
+  for (const card of Object.values(state.cards)) {
+    card.mods = card.mods.filter(m => m.until > state.turn);
+    if (card.zone === 'board' && card.owner === me && (hasKeyword(state, card.uid, 'Vigueur') || card.untapAtEnd)) {
+      card.exhausted = false;
+      card.untapAtEnd = false;
     }
   }
+  for (const pl of state.players) pl.spireWatch = pl.spireWatch.filter(w => w.until > state.turn);
 }
 
-function log(state: GameState, player: PlayerIndex | null, kind: LogKind, text: string) {
-  state.log.push({ turn: state.turn, player, kind, text });
-}
-
-function resetCard(card: CardInstance) {
-  Object.assign(card, { damage: 0, attackBonus: 0, healthBonus: 0, exhausted: false, keywords: [], eternal: false });
-}
-
-/** Une carte arrive sur le terrain, redressée, avec ses mots-clés (lus à la Spire où elle est jouée). */
-function enterBoard(state: GameState, card: CardInstance, keywords: string[], eternal: boolean) {
-  moveTo(state, card, 'board');
-  Object.assign(card, { damage: 0, attackBonus: 0, healthBonus: 0, keywords, eternal, enteredOnTurn: state.turn });
-  card.exhausted = arrivesExhausted(defOf(state, card.uid));
-}
-
-/** Blessures infligées à une carte (Robuste et Immunité au combat appliqués). */
-function damageCard(state: GameState, uid: string, amount: number, combat: boolean) {
-  let value = amount;
-  if (combat && hasKeyword(state, uid, 'Immunité au combat')) value = 0;
-  if (value > 0 && hasKeyword(state, uid, 'Robuste')) value -= 1;
-  state.cards[uid].damage += Math.max(0, value);
-}
-
-function moveTo(state: GameState, card: CardInstance, zone: Zone) {
-  const player = state.players[card.owner];
-  for (const z of ZONES) {
-    const i = player[z].indexOf(card.uid);
-    if (i >= 0) player[z].splice(i, 1);
-  }
-  player[zone].push(card.uid);
-  card.zone = zone;
-}
-
-/** Début de tour : tout se redresse (cartes, Héros, mana) ; à partir du 2e tour, la Spire monte de 1 et on pioche 2 cartes. */
+/** Début de tour : tout se redresse (sauf « ne se redresse pas ») ; à partir du 2e tour, la Spire monte de 1 et on pioche 2 cartes. */
 function startTurn(state: GameState, player: PlayerIndex) {
   state.turn += 1;
   state.active = player;
   const p = state.players[player];
-  for (const uid of [...p.board, ...p.mana]) state.cards[uid].exhausted = false;
+  for (const uid of [...p.board, ...p.mana]) {
+    const card = state.cards[uid];
+    if (card.skipUntap) card.skipUntap = false;
+    else card.exhausted = false;
+    if (card.corrupted && card.corrupted.until < state.turn) card.corrupted = null;
+  }
   p.heroExhausted = false;
   if (p.turnsPlayed > 0) {
-    p.spire = clampSpire(p.spire + 1);
+    changeSpire(state, player, 1, 'début du tour');
     drawCards(state, player, RULES.drawPerTurn);
   }
   p.turnsPlayed += 1;
   log(state, player, 'turn', `Tour ${state.turn} — ${p.name} (Spire ${p.spire}).`);
 }
-
-function drawCards(state: GameState, player: PlayerIndex, count: number) {
-  const p = state.players[player];
-  for (let i = 0; i < count; i++) {
-    if (!p.deck.length && RULES.reshuffleDiscardWhenEmpty && p.discard.length) {
-      const [shuffled, next] = shuffle(p.discard, state.rng);
-      state.rng = next;
-      p.deck = shuffled;
-      p.discard = [];
-      for (const uid of p.deck) state.cards[uid].zone = 'deck';
-      log(state, player, 'info', `Le deck de ${p.name} est vide : la défausse est mélangée pour former un nouveau deck.`);
-    }
-    const uid = p.deck.pop();
-    if (!uid) return;
-    state.cards[uid].zone = 'hand';
-    p.hand.push(uid);
-  }
-}
-
-/** Blessures au Héros : les boucliers les absorbent d'abord (1 bouclier = 1 blessure). */
-function damageHero(state: GameState, player: PlayerIndex, amount: number, reason: string) {
-  const p = state.players[player];
-  const absorbed = Math.min(p.shields, Math.max(0, amount));
-  p.shields -= absorbed;
-  const rest = Math.max(0, amount - absorbed);
-  p.heroHealth -= rest;
-  const shieldNote = absorbed ? ` (${absorbed} absorbée${absorbed > 1 ? 's' : ''} par les boucliers)` : '';
-  log(state, player, 'damage', `${reason} : ${amount} blessure${amount > 1 ? 's' : ''}${shieldNote}, reste ${p.heroHealth} PV.`);
-  checkHeroes(state);
-}
-
-/** Les Personnages sans PV restants et les armes sans durabilité partent à la défausse. */
-function checkDeaths(state: GameState) {
-  for (const p of state.players) {
-    for (const uid of p.board.slice()) {
-      const weapon = isWeapon(defOf(state, uid));
-      if ((isAlly(state, uid) || weapon) && healthOf(state, uid) <= 0) {
-        const card = state.cards[uid];
-        const name = defOf(state, uid).name;
-        moveTo(state, card, 'discard');
-        resetCard(card);
-        log(state, card.owner, 'destroy', weapon ? `${name} se brise.` : `${name} est détruit.`);
-      }
-    }
-  }
-}
-
-function checkHeroes(state: GameState) {
-  if (state.phase === 'over') return;
-  const dead = state.players.filter(p => p.heroHealth <= 0);
-  if (dead.length === 2) endGame(state, null, 'Les deux Héros tombent en même temps : égalité.');
-  else if (dead.length === 1) endGame(state, other(dead[0].index), `Le Héros de ${dead[0].name} est vaincu.`);
-}
-
-function endGame(state: GameState, winner: PlayerIndex | null, reason: string) {
-  state.phase = 'over';
-  state.pending = null;
-  state.winner = winner;
-  log(state, winner, 'end', `${reason} ${winner === null ? '' : `${state.players[winner].name} remporte la partie !`}`.trim());
-}
-
-/** Texte de la carte à la Spire actuelle (pour l'aide à l'affichage). */
-export const activeTextOf = (state: GameState, uid: string) => activeText(defOf(state, uid), state.players[state.cards[uid].owner].spire).text;
 
 export const heroTarget = (player: PlayerIndex): Target => ({ kind: 'hero', player });
 export const cardTarget = (uid: string): Target => ({ kind: 'card', uid });

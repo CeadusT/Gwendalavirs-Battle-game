@@ -1,0 +1,445 @@
+/* ==========================================================================
+   Effets des cartes : file d'effets, questions aux joueurs et déclencheurs.
+
+   Un effet est une petite fonction (voir scripts.ts) qui reçoit un « contexte »
+   (Ctx). Quand l'effet a besoin d'une réponse (une cible, un choix…), il la
+   demande avec ctx.ask() : si la réponse n'est pas encore connue, l'effet
+   s'arrête, la question est posée au joueur, puis l'effet est rejoué depuis
+   le début avec les réponses déjà données. L'état reste ainsi copiable et
+   l'annulation (Ctrl+Z) fonctionne toujours.
+   ========================================================================== */
+
+import type { Answer, Ask, CardDef, EffectRef, GameState, PlayerIndex, Target } from './types';
+import {
+  attackOf, bounceCard, categoryOf, changeSpire, costOf, createToken, dealDamage, defOf, destroyCard, discardCard, drawCards, faceDownLegends,
+  gainTempMana, hasKeyword, healHero, healthOf, heroDefOf, hooks, isAlly, log, moveTo, other, setSpire, untilMyNextTurn, checkDeaths, enterBoard,
+  type GameEvent,
+} from './core';
+import { activeText, cardKeywords, isLegendDef, plainText } from './keywords';
+import { RULES } from './rules';
+import { SCRIPTS_BY_ID, SCRIPTS_BY_NAME, type CardScript } from './scripts';
+import { tokenDef } from './tokens';
+
+export class NeedAnswer {
+  constructor(public ask: Ask) {}
+}
+
+export function scriptOf(def: CardDef | null | undefined): CardScript | undefined {
+  if (!def) return undefined;
+  return SCRIPTS_BY_ID[def.id] ?? SCRIPTS_BY_NAME[normalizeName(def.name)];
+}
+export const normalizeName = (name: string) => name.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[’']/g, "'").toLowerCase().trim();
+
+/* ---------- Cibles ---------- */
+
+export interface TargetFilter {
+  /** Héros visables : 'any' (défaut), 'enemy', 'mine' ou 'none'. */
+  heroes?: 'any' | 'enemy' | 'mine' | 'none';
+  /** Cartes visables : camp et genre. */
+  side?: 'any' | 'enemy' | 'mine';
+  kind?: 'ally' | 'permanent' | 'object' | 'mana' | 'none';
+  exhausted?: boolean;
+  nonLegend?: boolean;
+  /** Condition supplémentaire. */
+  test?: (uid: string) => boolean;
+}
+
+export class Ctx {
+  private i = 0;
+  readonly me: PlayerIndex;
+  readonly opp: PlayerIndex;
+  readonly spire: number;
+  constructor(public s: GameState, public ref: EffectRef, private answers: Answer[]) {
+    this.me = ref.player;
+    this.opp = other(ref.player);
+    this.spire = ref.spire;
+  }
+
+  /* --- Infos --- */
+  get uid() { return this.ref.uid; }
+  get def(): CardDef | null { return this.ref.defId ? this.s.defs[this.ref.defId] ?? null : null; }
+  get name() { return this.def?.name ?? 'Effet'; }
+  get event(): GameEvent | undefined { return this.ref.data?.event as GameEvent | undefined; }
+  get even() { return this.spire % 2 === 0; }
+  get odd() { return this.spire % 2 === 1; }
+  get low() { return this.spire <= 2; }
+  get high() { return this.spire >= 3; }
+  at(n: number) { return this.spire === n; }
+  /** La source est un Dessin (pour Hiatus, Inciblable et l'Interception). */
+  get fromDrawing() { return !!this.def && categoryOf(this.def) === 'drawing' && this.ref.kind !== 'ability'; }
+  get enemyHero(): Target { return { kind: 'hero', player: this.opp }; }
+  get myHero(): Target { return { kind: 'hero', player: this.me }; }
+  board(player: PlayerIndex) { return this.s.players[player].board.filter(u => this.s.cards[u]); }
+  allies(player: PlayerIndex) { return this.board(player).filter(u => isAlly(this.s, u)); }
+  cardName(uid: string) { return defOf(this.s, uid).name; }
+  log(text: string) { log(this.s, this.me, 'play', text); }
+
+  /* --- Questions --- */
+  ask(a: Ask): Answer {
+    if (this.i < this.answers.length) return this.answers[this.i++];
+    throw new NeedAnswer(a);
+  }
+
+  targets(f: TargetFilter = {}): Target[] {
+    const out: Target[] = [];
+    const heroes = f.heroes ?? 'any';
+    if (heroes === 'any' || heroes === 'enemy') out.push(this.enemyHero);
+    if (heroes === 'any' || heroes === 'mine') out.push(this.myHero);
+    const kind = f.kind ?? 'ally';
+    if (kind !== 'none') {
+      const side = f.side ?? 'any';
+      const players: PlayerIndex[] = side === 'any' ? [this.opp, this.me] : side === 'enemy' ? [this.opp] : [this.me];
+      for (const p of players) {
+        const zone = kind === 'mana' ? this.s.players[p].mana : this.board(p);
+        for (const uid of zone) {
+          const def = defOf(this.s, uid);
+          if (kind === 'ally' && !isAlly(this.s, uid)) continue;
+          if (kind === 'object' && categoryOf(def) !== 'object') continue;
+          if (f.exhausted !== undefined && this.s.cards[uid].exhausted !== f.exhausted) continue;
+          if (f.nonLegend && isLegendDef(def)) continue;
+          if (kind !== 'mana' && !this.targetable(uid)) continue;
+          if (f.test && !f.test(uid)) continue;
+          out.push({ kind: 'card', uid });
+        }
+      }
+    }
+    return out;
+  }
+
+  /** Hiatus, Inciblable et Fumigènes empêchent d'être ciblé. */
+  targetable(uid: string): boolean {
+    const card = this.s.cards[uid];
+    if (card.owner !== this.me && this.s.players[card.owner].untargetableUntil >= this.s.turn) return false;
+    if (this.fromDrawing && (hasKeyword(this.s, uid, 'Hiatus') || hasKeyword(this.s, uid, 'Inciblable'))) return false;
+    return true;
+  }
+
+  pick(prompt: string, f: TargetFilter = {}, optional = false): Target | null {
+    const targets = this.targets(f);
+    if (!targets.length) return null;
+    const answer = this.ask({ player: this.me, prompt: `${this.name} : ${prompt}`, kind: 'target', targets, optional });
+    return answer && typeof answer === 'object' && !Array.isArray(answer) ? answer as Target : null;
+  }
+
+  pickCard(prompt: string, f: TargetFilter, optional = false, player: PlayerIndex = this.me): string | null {
+    const targets = this.targets({ ...f, heroes: 'none' });
+    if (!targets.length) return null;
+    const answer = this.ask({ player, prompt: `${this.name} : ${prompt}`, kind: 'target', targets, optional });
+    return answer && typeof answer === 'object' && !Array.isArray(answer) && answer.kind === 'card' ? answer.uid : null;
+  }
+
+  option(prompt: string, labels: string[], disabled: boolean[] = []): number {
+    const answer = this.ask({ player: this.me, prompt: `${this.name} : ${prompt}`, kind: 'option', options: labels.map((label, i) => ({ label, disabled: disabled[i] })) });
+    return typeof answer === 'number' ? answer : 0;
+  }
+
+  confirm(prompt: string, player: PlayerIndex = this.me): boolean {
+    return this.ask({ player, prompt: `${this.name} : ${prompt}`, kind: 'confirm' }) === true;
+  }
+
+  pickCards(prompt: string, cards: string[], min: number, max: number, player: PlayerIndex = this.me): string[] {
+    if (!cards.length || max <= 0) return [];
+    const answer = this.ask({ player, prompt: `${this.name} : ${prompt}`, kind: 'cards', cards, min: Math.min(min, cards.length), max: Math.min(max, cards.length) });
+    return Array.isArray(answer) ? answer.filter(u => cards.includes(u)) : [];
+  }
+
+  /* --- Blessures --- */
+
+  /** Inflige des blessures ; un Dessin qui vise le Héros adverse peut être intercepté. */
+  hit(target: Target | null, amount: number): number {
+    if (!target || amount <= 0) return 0;
+    let t = target;
+    if (t.kind === 'hero' && t.player === this.opp && this.fromDrawing) {
+      const interceptors = this.board(this.opp).filter(u => hasKeyword(this.s, u, 'Interception') && !this.s.cards[u].exhausted && isAlly(this.s, u));
+      if (interceptors.length) {
+        const labels = [...interceptors.map(u => `Intercepter avec ${this.cardName(u)}`), 'Laisser passer'];
+        const answer = this.ask({ player: this.opp, prompt: `${this.name} vise ton Héros : intercepter ?`, kind: 'option', options: labels.map(label => ({ label })) });
+        const choice = typeof answer === 'number' ? answer : interceptors.length;
+        if (choice < interceptors.length) {
+          const uid = interceptors[choice];
+          this.s.cards[uid].exhausted = true;
+          log(this.s, this.opp, 'attack', `${this.cardName(uid)} intercepte ${this.name} !`);
+          t = { kind: 'card', uid };
+        }
+      }
+    }
+    const dealt = dealDamage(this.s, t, amount, { by: this.me, source: this.uid, reason: this.name });
+    checkDeaths(this.s);
+    return dealt;
+  }
+
+  /** Choisit une cible puis lui inflige des blessures. */
+  hitChosen(amount: number, f: TargetFilter = {}, prompt?: string): { target: Target | null; dealt: number } {
+    const target = this.pick(prompt ?? `inflige ${amount} blessure${amount > 1 ? 's' : ''} à quelle cible ?`, f);
+    return { target, dealt: this.hit(target, amount) };
+  }
+
+  /** Blessures réparties : chaque blessure à une cible, au plus maxTargets cibles différentes. */
+  split(amount: number, maxTargets: number, f: TargetFilter = {}) {
+    const chosen: Target[] = [];
+    const key = (t: Target) => (t.kind === 'hero' ? `h${t.player}` : t.uid);
+    for (let n = 0; n < amount; n++) {
+      const all = this.targets(f);
+      const allowed = chosen.length >= maxTargets ? all.filter(t => chosen.some(c => key(c) === key(t))) : all;
+      if (!allowed.length) break;
+      const answer = this.ask({ player: this.me, prompt: `${this.name} : blessure ${n + 1} / ${amount} — quelle cible ?`, kind: 'target', targets: allowed });
+      const target = answer && typeof answer === 'object' && !Array.isArray(answer) ? answer as Target : null;
+      if (!target) break;
+      if (!chosen.some(c => key(c) === key(target))) chosen.push(target);
+      this.hit(target, 1);
+    }
+  }
+
+  /** Blessures à tous (sans ciblage : pas d'interception). */
+  hitAll(amount: number, opts: { heroes?: boolean; allies?: boolean; permanents?: boolean; exhaustedOnly?: boolean } = {}) {
+    if (opts.heroes) for (const p of [this.opp, this.me]) dealDamage(this.s, { kind: 'hero', player: p }, amount, { by: this.me, source: this.uid, reason: this.name });
+    for (const p of [this.opp, this.me]) {
+      for (const uid of this.board(p)) {
+        if (!this.s.cards[uid]) continue;
+        if (!isAlly(this.s, uid)) continue;
+        if (!opts.allies && !opts.permanents) continue;
+        if (opts.exhaustedOnly && !this.s.cards[uid].exhausted) continue;
+        dealDamage(this.s, { kind: 'card', uid }, amount, { by: this.me, source: this.uid, reason: this.name });
+      }
+    }
+    checkDeaths(this.s);
+  }
+
+  /* --- Autres effets --- */
+  draw(n = 1, player: PlayerIndex = this.me) { drawCards(this.s, player, n); log(this.s, player, 'play', `${this.s.players[player].name} pioche ${n} carte${n > 1 ? 's' : ''}.`); }
+  gain(n: number, player: PlayerIndex = this.me) { healHero(this.s, player, n); }
+  healCard(uid: string, n: number) { const c = this.s.cards[uid]; c.damage = Math.max(0, c.damage - n); this.log(`${this.cardName(uid)} est soigné de ${n}.`); }
+  prevent(n: number, until = this.s.turn, player: PlayerIndex = this.me) {
+    const p = this.s.players[player];
+    if (p.preventUntil < this.s.turn) p.prevent = 0;
+    p.prevent += n;
+    p.preventUntil = Math.max(p.preventUntil, until);
+    log(this.s, player, 'play', `${this.name} : ${p.prevent} blessure${p.prevent > 1 ? 's' : ''} à prévenir.`);
+  }
+  tempAtk(uid: string | null, n: number, until = this.s.turn) {
+    if (!uid || !this.s.cards[uid]) return;
+    this.s.cards[uid].mods.push({ atk: n, until });
+    this.log(`${this.cardName(uid)} : ${n > 0 ? '+' : ''}${n} ATK${until === this.s.turn ? ' jusqu’à la fin du tour' : ''}.`);
+  }
+  heroAtk(n: number, player: PlayerIndex = this.me) { this.s.players[player].heroAttackBonus += n; log(this.s, player, 'play', `Le Héros de ${this.s.players[player].name} gagne +${n} ATK jusqu’à la fin du tour.`); }
+  marker(uid: string | null) { if (!uid) return; const c = this.s.cards[uid]; c.attackBonus += 1; c.healthBonus += 1; this.log(`${this.cardName(uid)} reçoit un marqueur +1/+1.`); }
+  tap(uid: string | null, skipUntap = false) {
+    if (!uid || !this.s.cards[uid]) return;
+    const c = this.s.cards[uid];
+    c.exhausted = true;
+    if (skipUntap) c.skipUntap = true;
+    this.log(`${this.cardName(uid)} est engagé${skipUntap ? ' et ne se redressera pas au prochain tour' : ''}.`);
+    if (c.zone === 'mana' && c.owner !== this.me) this.targetedMana();
+  }
+  untap(uid: string | null) { if (uid && this.s.cards[uid]) { this.s.cards[uid].exhausted = false; this.log(`${this.cardName(uid)} se redresse.`); } }
+  destroy(uid: string | null) { if (uid) destroyCard(this.s, uid, this.me); }
+  bounce(uid: string | null) { if (uid) bounceCard(this.s, uid); }
+  discard(uid: string | null) { if (uid) { const n = this.cardName(uid); discardCard(this.s, uid); this.log(`${n} est défaussée.`); } }
+  token(name: string, count = 1): string[] {
+    const def = tokenDef(name);
+    const out: string[] = [];
+    for (let k = 0; k < count; k++) {
+      const uid = createToken(this.s, this.me, def, cardKeywords(def, this.s.players[this.me].spire));
+      if (uid) out.push(uid);
+    }
+    return out;
+  }
+  copyToken(def: CardDef) { return createToken(this.s, this.me, { ...def, id: `${def.id}-copie` }, cardKeywords(def, this.s.players[this.me].spire)); }
+  spireBy(delta: number, player: PlayerIndex = this.me) { return changeSpire(this.s, player, delta, this.name); }
+  spireTo(value: number, player: PlayerIndex = this.me) { return setSpire(this.s, player, value, this.name); }
+  /** « Montez ou descendez d'une Spire » : le joueur choisit. */
+  upOrDown(player: PlayerIndex = this.me) {
+    const sp = this.s.players[player].spire;
+    const pick = this.option(`monter ou descendre d’une Spire (Spire ${sp}) ?`, ['Monter', 'Descendre'], [sp >= RULES.spireMax, sp <= RULES.spireMin]);
+    this.spireBy(pick === 0 ? 1 : -1, player);
+  }
+  tempMana(n: number) { gainTempMana(this.s, this.me, n); }
+  damageBonus(n: number) { const p = this.s.players[this.me]; p.damageBonus = (p.damageBonusTurn === this.s.turn ? p.damageBonus : 0) + n; p.damageBonusTurn = this.s.turn; this.log(`${this.name} : la prochaine source de blessures inflige +${n}.`); }
+  faceDown(player: PlayerIndex = this.me) { return faceDownLegends(this.s, player); }
+  /** La carte devient un Dessin Éternel (si elle est dans la défausse). */
+  becomeEternal(exhausted = false) {
+    const uid = this.uid;
+    if (!uid || !this.s.cards[uid] || this.s.cards[uid].zone === 'board') return;
+    if (this.s.players[this.me].board.length >= RULES.boardSlots) return this.log('Terrain plein : la carte ne peut pas devenir Éternelle.');
+    const card = this.s.cards[uid];
+    enterBoard(this.s, card, cardKeywords(defOf(this.s, uid), this.spire), true, exhausted);
+    if (!card.keywords.includes('Éternel')) card.keywords.push('Éternel');
+    this.log(`${this.name} devient Éternel.`);
+    onBecameEternal(this.s, this.me);
+  }
+  /** Signale qu'une carte de l'Imagination (zone de mana) adverse est ciblée (Héros Ts'lich). */
+  targetedMana() { hooks.onEvent(this.s, { type: 'targetedMana', player: this.opp, byPlayer: this.me }); }
+  move(uid: string, zone: 'hand' | 'deck' | 'discard') { moveTo(this.s, this.s.cards[uid], zone); }
+  /** Joue gratuitement une carte (de la main, du deck ou de la défausse). */
+  playFree(uid: string) { playCardFree(this.s, uid); }
+}
+
+/* ---------- Résolution ---------- */
+
+/** Rejoue un effet depuis l'état donné avec les réponses connues. */
+function runRef(state: GameState, ref: EffectRef, answers: Answer[]): { state: GameState; ask?: Ask } {
+  const work = structuredClone(state);
+  const def = ref.defId ? work.defs[ref.defId] : null;
+  const script = scriptOf(def);
+  const ctx = new Ctx(work, ref, answers);
+  try {
+    if (ref.kind === 'play' || ref.kind === 'ultimate') (ref.kind === 'ultimate' ? script?.ultimate ?? script?.play : script?.play)?.(ctx);
+    else if (ref.kind === 'power') script?.power?.run(ctx);
+    else if (ref.kind === 'ability') script?.abilities?.[ref.ability ?? 0]?.run(ctx);
+    else if (ref.kind === 'trigger') script?.triggers?.[ref.event as GameEvent['type']]?.run(ctx);
+    return { state: work };
+  } catch (e) {
+    if (e instanceof NeedAnswer) return { state, ask: e.ask };
+    throw e;
+  }
+}
+
+/** Résout la file d'effets jusqu'à la prochaine question (ou jusqu'à ce qu'elle soit vide). */
+export function drive(state: GameState): GameState {
+  let s = state;
+  while (s.phase !== 'over' && !s.resolving && s.queue.length) {
+    const [ref, ...rest] = s.queue;
+    const base: GameState = { ...s, queue: rest };
+    const result = runRef(base, ref, []);
+    if (result.ask) {
+      s = { ...base, resolving: { ref, base, answers: [], ask: result.ask } };
+      break;
+    }
+    s = result.state;
+  }
+  return s;
+}
+
+/** Vérifie et applique une réponse à la question en cours. */
+export function answer(state: GameState, value: Answer): { state: GameState; error?: string } {
+  const r = state.resolving;
+  if (!r) return { state, error: 'Aucune question en cours.' };
+  const a = r.ask;
+  const key = (t: Target) => (t.kind === 'hero' ? `h${t.player}` : t.uid);
+  if (value === null) {
+    if (!a.optional && a.kind !== 'confirm') return { state, error: 'Ce choix est obligatoire.' };
+  } else if (a.kind === 'target') {
+    if (typeof value !== 'object' || Array.isArray(value) || !a.targets?.some(t => key(t) === key(value as Target))) return { state, error: 'Cible invalide.' };
+  } else if (a.kind === 'option') {
+    if (typeof value !== 'number' || !a.options?.[value] || a.options[value].disabled) return { state, error: 'Choix invalide.' };
+  } else if (a.kind === 'cards') {
+    if (!Array.isArray(value) || value.length < (a.min ?? 0) || value.length > (a.max ?? Infinity) || value.some(u => !a.cards?.includes(u))) return { state, error: `Choisis entre ${a.min} et ${a.max} carte(s).` };
+  }
+  const answers = [...r.answers, value];
+  const result = runRef(r.base, r.ref, answers);
+  if (result.ask) return { state: { ...r.base, resolving: { ...r, answers, ask: result.ask } } };
+  return { state: drive({ ...result.state, resolving: null }) };
+}
+
+export function pushEffect(state: GameState, ref: EffectRef) {
+  state.queue.push(ref);
+}
+
+/* ---------- Jouer une carte (effets de jeu) ---------- */
+
+/** Une carte jouée : paiement déjà fait. Dessin → défausse ou Éternel ; sinon → terrain. Puis son effet. */
+export function putIntoPlay(state: GameState, uid: string) {
+  const card = state.cards[uid];
+  const def = defOf(state, uid);
+  const player = state.players[card.owner];
+  const spire = player.spire;
+  const keywords = cardKeywords(def, spire);
+  if (categoryOf(def) === 'drawing') {
+    const eternal = keywords.includes('Éternel');
+    if (eternal && player.board.length < RULES.boardSlots) {
+      enterBoard(state, card, keywords, true, /arrive (épuisée?|engagée?)/i.test(activeText(def, spire).text));
+      onBecameEternal(state, card.owner);
+    } else moveTo(state, card, 'discard');
+  } else {
+    enterBoard(state, card, keywords, false, /Arrive (engagée?|épuisée?)/i.test(plainText(def.text)));
+  }
+  pushEffect(state, { kind: 'play', player: card.owner, uid, defId: card.defId, spire });
+}
+
+function playCardFree(state: GameState, uid: string) {
+  const card = state.cards[uid];
+  if (!card) return;
+  const def = defOf(state, uid);
+  const p = state.players[card.owner];
+  if (categoryOf(def) !== 'drawing' && p.board.length >= RULES.boardSlots) return log(state, card.owner, 'info', `Terrain plein : ${def.name} ne peut pas être joué.`);
+  log(state, card.owner, 'play', `${p.name} joue gratuitement ${def.name}.`);
+  putIntoPlay(state, uid);
+}
+
+/** Chroniques de Gwendalavir : +2 mana la prochaine fois qu'un Dessin devient Éternel ce tour-ci. */
+function onBecameEternal(state: GameState, player: PlayerIndex) {
+  const p = state.players[player];
+  if (p.chroniquesTurn === state.turn) {
+    p.chroniquesTurn = 0;
+    gainTempMana(state, player, 2);
+  }
+}
+
+/* ---------- Déclencheurs ---------- */
+
+hooks.onEvent = (state, e) => {
+  // Prison des Spires : blessures quand l'adversaire change de Spire.
+  if (e.type === 'spireChanged') {
+    const watcher = state.players[other(e.player)];
+    for (const w of watcher.spireWatch) if (w.until >= state.turn) dealDamage(state, { kind: 'hero', player: e.player }, w.amount, { reason: 'Prison des Spires' });
+  }
+  const push = (uid: string | null, defId: string, owner: PlayerIndex) => {
+    const def = state.defs[defId];
+    const trigger = scriptOf(def)?.triggers?.[e.type];
+    if (!trigger) return;
+    if (trigger.when && !trigger.when(state, { uid, owner, event: e })) return;
+    state.queue.push({ kind: 'trigger', player: owner, uid, defId, spire: state.players[owner].spire, event: e.type, data: { event: e } });
+  };
+  for (const p of state.players) {
+    for (const uid of p.board) if (state.cards[uid]) push(uid, state.cards[uid].defId, p.index);
+    if (p.heroDefId) push(null, p.heroDefId, p.index);
+  }
+  // « À ma mort » / « lorsque je suis défaussé » : la carte n'est plus sur le terrain.
+  if ((e.type === 'died' || e.type === 'discarded') && e.defId) push(e.uid ?? null, e.defId, e.player);
+};
+
+hooks.staticBonus = (state, uid) => {
+  const card = state.cards[uid];
+  const fn = scriptOf(state.defs[card.defId])?.staticBonus;
+  const r = fn ? fn(state, uid) : {};
+  return { atk: r.atk ?? 0, hp: r.hp ?? 0, keywords: r.keywords ?? [] };
+};
+
+hooks.cost = (state, uid) => {
+  const def = state.defs[state.cards[uid].defId];
+  return scriptOf(def)?.cost?.(state, uid) ?? def.spire;
+};
+
+/* ---------- Infos pour l'interface ---------- */
+
+export interface AbilityInfo { index: number; label: string; reason: string | null }
+
+/** Capacités utilisables d'une carte en jeu (terrain ou zone de mana). */
+export function abilitiesOf(state: GameState, uid: string): AbilityInfo[] {
+  const card = state.cards[uid];
+  const script = scriptOf(defOf(state, uid));
+  return (script?.abilities ?? []).map((a, index) => ({ index, label: a.label, reason: abilityReason(state, uid, index) }))
+    .filter(a => (script!.abilities![a.index].zone ?? 'board') === card.zone);
+}
+
+export function abilityReason(state: GameState, uid: string, index: number): string | null {
+  const card = state.cards[uid];
+  const ability = scriptOf(defOf(state, uid))?.abilities?.[index];
+  if (!card || !ability) return 'Capacité introuvable.';
+  if (state.phase !== 'playing') return 'La partie n’est pas en cours.';
+  if (state.resolving || state.pending) return 'Un effet est en cours.';
+  if ((ability.zone ?? 'board') !== card.zone) return 'La carte doit être en jeu.';
+  const cost = ability.cost ?? {};
+  if (cost.tap && card.exhausted) return 'Cette carte est déjà engagée.';
+  if ((cost.tap || cost.sacrifice) && card.zone === 'board' && isAlly(state, uid) && state.cards[uid].enteredOnTurn === state.turn && !hasKeyword(state, uid, 'Fonceur')) return 'Il vient d’arriver : il pourra utiliser son effet au prochain tour.';
+  if (cost.counter && card.counters <= 0) return 'Plus de compteur.';
+  return ability.condition?.(state, uid) ?? null;
+}
+
+export const playCostOf = (state: GameState, uid: string) => costOf(state, uid);
+export const extraPlayReason = (state: GameState, uid: string) => scriptOf(defOf(state, uid))?.canPlay?.(state, uid) ?? null;
+export const isAutomated = (def: CardDef) => !!scriptOf(def) && !scriptOf(def)?.manual;
+export const manualNote = (def: CardDef) => scriptOf(def)?.manual ?? null;
+export const heroPowerOf = (state: GameState, player: PlayerIndex) => scriptOf(heroDefOf(state, player))?.power ?? null;
+export const statsFor = (state: GameState, uid: string) => ({ attack: attackOf(state, uid), health: healthOf(state, uid) });
+export { untilMyNextTurn };

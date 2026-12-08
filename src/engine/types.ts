@@ -47,6 +47,16 @@ export interface CardInstance {
   keywords: string[];     // mots-clés actifs sur le terrain (lus au moment où elle est jouée)
   eternal: boolean;       // Dessin Éternel resté en jeu
   flipped: boolean;       // carte de mana dont l'Ultime a été joué (face cachée)
+  /** Bonus d'ATK temporaires : until = dernier tour où il s'applique. */
+  mods: { atk: number; until: number }[];
+  counters: number;       // compteurs (ex. Flammèche)
+  skipUntap: boolean;     // ne se redresse pas au début du prochain tour de son propriétaire
+  token: boolean;         // jeton : disparaît quand il quitte le terrain
+  noAttackTurn: number;   // ne peut pas attaquer pendant ce tour
+  untapAtEnd: boolean;    // se redresse à la fin du tour (ex. Maniel après un combat gagné)
+  onceTurn: number;       // tour où sa capacité « une fois par tour » a servi
+  /** Corruption silencieuse : si son propriétaire l'utilise pour la mana, il subit des blessures. */
+  corrupted: { by: PlayerIndex; until: number } | null;
 }
 
 export interface PlayerState {
@@ -59,6 +69,25 @@ export interface PlayerState {
   heroAttackBonus: number; // ATK donnée au Héros jusqu'à la fin du tour
   shields: number;         // 1 bouclier absorbe 1 blessure faite au Héros
   heroPowerTurn: number;   // tour où le pouvoir du Héros a été utilisé (une fois par tour)
+  heroTriggerTurn: number; // tour où le déclencheur « une fois par tour » du Héros a servi
+  prevent: number;         // blessures à prévenir (Héros et permanents du joueur)
+  preventUntil: number;    // dernier tour où la prévention s'applique
+  fortress: boolean;       // Forteresse imprenable : renvoie les blessures non prévenues
+  damageBonus: number;     // +X à la prochaine source de blessures
+  damageBonusTurn: number;
+  tempMana: number;        // mana gagnée jusqu'à la fin du tour
+  tempManaTurn: number;
+  freePlayTurn: number;    // Héritage d'Ellundril : cartes gratuites pendant ce tour
+  noHealTurn: number;      // ne peut pas gagner de PV pendant ce tour
+  spireLockUntil: number;  // Verrou dans les Spires : personne ne bouge jusqu'à ce tour inclus
+  spireWatch: { amount: number; until: number }[]; // Prison des Spires : blessures quand l'adversaire change de Spire
+  untargetableUntil: number; // Fumigènes : ses permanents ne peuvent pas être ciblés
+  nextCharBuff: { turn: number; fonceur: boolean; atk: number } | null; // Pas sur le côté
+  heroNoRiposteTurn: number; // Gant d'Ambarinal : les attaques du Héros ne sont pas ripostées
+  sabre: boolean;          // Sabre d'Edwin : pouvoir amélioré
+  chroniquesTurn: number;  // Chroniques : +2 mana la prochaine fois qu'un Dessin devient Éternel
+  tiersTurn: number;       // tour du compteur d'effets « Spire X » réussis
+  tiersCount: number;
   spire: number;           // 0 à 6, monte de 1 au début de chaque tour (sauf le premier)
   turnsPlayed: number;     // nombre de tours commencés
   mulliganDone: boolean;
@@ -89,6 +118,42 @@ export interface PendingIntercept {
   defender: PlayerIndex;
 }
 
+/** Effet à résoudre (carte jouée, capacité, déclencheur, pouvoir, Ultime). */
+export interface EffectRef {
+  kind: 'play' | 'ability' | 'trigger' | 'power' | 'ultimate';
+  player: PlayerIndex;
+  /** Carte source (uid) et sa définition (gardée même si la carte a quitté le jeu). */
+  uid: string | null;
+  defId: string | null;
+  /** Spire du joueur au moment où l'effet a été lancé. */
+  spire: number;
+  ability?: number;
+  event?: string;
+  data?: Record<string, unknown>;
+}
+
+/** Question posée à un joueur pendant la résolution d'un effet. */
+export interface Ask {
+  player: PlayerIndex;
+  prompt: string;
+  kind: 'target' | 'option' | 'cards' | 'confirm';
+  targets?: Target[];
+  options?: { label: string; disabled?: boolean }[];
+  cards?: string[];
+  min?: number;
+  max?: number;
+  optional?: boolean;
+}
+export type Answer = Target | number | string[] | boolean | null;
+
+export interface Resolving {
+  ref: EffectRef;
+  /** État juste avant l'effet : l'effet est rejoué depuis cet état avec les réponses déjà données. */
+  base: GameState;
+  answers: Answer[];
+  ask: Ask;
+}
+
 export interface GameState {
   turn: number;             // 1, 2, 3… (chaque joueur joue un tour)
   active: PlayerIndex;
@@ -97,6 +162,9 @@ export interface GameState {
   /** Joueur qui fait son mulligan (phase 'mulligan'). */
   mulliganPlayer: PlayerIndex;
   pending: PendingIntercept | null;
+  /** Effets en attente (déclencheurs) et effet en cours de résolution (question posée). */
+  queue: EffectRef[];
+  resolving: Resolving | null;
   winner: PlayerIndex | null;
   players: [PlayerState, PlayerState];
   cards: Record<string, CardInstance>;
@@ -118,7 +186,11 @@ export type Action =
   | { type: 'INTERCEPT'; uid: string | null }
   /** Engager une carte ou le Héros pour utiliser son effet (l'effet s'applique à la main). */
   | { type: 'TAP'; target: Target; mode: 'use' | 'engage' | 'disengage' }
-  /** Pouvoir du Héros : une fois par tour (l'effet s'applique à la main). */
+  /** Réponse à la question posée par l'effet en cours. */
+  | { type: 'CHOOSE'; answer: Answer }
+  /** Capacité d'une carte en jeu (index dans la liste de ses capacités). */
+  | { type: 'ABILITY'; uid: string; index: number }
+  /** Pouvoir du Héros : une fois par tour. */
   | { type: 'HERO_POWER'; player: PlayerIndex }
   /** Jouer une légendaire de la zone de mana en Ultime (Spire 6). */
   | { type: 'ULTIMATE'; uid: string }
