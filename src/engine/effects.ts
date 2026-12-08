@@ -12,13 +12,19 @@
 import type { Answer, Ask, CardDef, EffectRef, GameState, PlayerIndex, Target } from './types';
 import {
   attackOf, bounceCard, categoryOf, changeSpire, costOf, createToken, dealDamage, defOf, destroyCard, discardCard, drawCards, faceDownLegends,
-  gainTempMana, hasKeyword, healHero, healthOf, heroDefOf, hooks, isAlly, log, moveTo, other, setSpire, untilMyNextTurn, checkDeaths, enterBoard,
+  gainTempMana, hasKeyword, healHero, healthOf, heroDefOf, hooks, isAlly, log, manaAvailable, moveTo, other, payMana, setSpire, untilMyNextTurn, checkDeaths, enterBoard,
   type GameEvent,
 } from './core';
 import { activeText, cardKeywords, isLegendDef, plainText } from './keywords';
 import { RULES } from './rules';
 import { SCRIPTS_BY_ID, SCRIPTS_BY_NAME, type CardScript } from './scripts';
 import { tokenDef } from './tokens';
+
+/** Valeur de Parade d'une carte (0 si elle n'en a pas). */
+export function paradeOf(state: GameState, uid: string): number {
+  const m = /Parade\s*(\d+)/i.exec(plainText(defOf(state, uid).text));
+  return m ? Number(m[1]) : 0;
+}
 
 export class NeedAnswer {
   constructor(public ask: Ask) {}
@@ -106,26 +112,47 @@ export class Ctx {
     return out;
   }
 
-  /** Hiatus, Inciblable et Fumigènes empêchent d'être ciblé. */
+  /** Hiatus, Inciblable et Fumigènes empêchent d'être ciblé ; Parade X demande X mana de plus à un Dessin adverse. */
   targetable(uid: string): boolean {
     const card = this.s.cards[uid];
     if (card.owner !== this.me && this.s.players[card.owner].untargetableUntil >= this.s.turn) return false;
     if (this.fromDrawing && (hasKeyword(this.s, uid, 'Hiatus') || hasKeyword(this.s, uid, 'Inciblable'))) return false;
+    if (this.paradeCost(uid) > manaAvailable(this.s, this.me)) return false;
     return true;
+  }
+
+  /** Parade X : cibler cette carte avec un Dessin adverse coûte X mana de plus. */
+  paradeCost(uid: string): number {
+    if (!this.fromDrawing || this.s.cards[uid].owner === this.me) return 0;
+    return paradeOf(this.s, uid);
+  }
+
+  /** Paie la Parade de la cible choisie. */
+  private payParade(t: Target | null) {
+    if (t?.kind !== 'card') return;
+    const cost = this.paradeCost(t.uid);
+    if (cost > 0) {
+      payMana(this.s, this.me, cost);
+      this.log(`Parade : ${cost} mana de plus pour cibler ${defOf(this.s, t.uid).name}.`);
+    }
   }
 
   pick(prompt: string, f: TargetFilter = {}, optional = false): Target | null {
     const targets = this.targets(f);
     if (!targets.length) return null;
     const answer = this.ask({ player: this.me, prompt: `${this.name} : ${prompt}`, kind: 'target', targets, optional });
-    return answer && typeof answer === 'object' && !Array.isArray(answer) ? answer as Target : null;
+    const t = answer && typeof answer === 'object' && !Array.isArray(answer) ? answer as Target : null;
+    this.payParade(t);
+    return t;
   }
 
   pickCard(prompt: string, f: TargetFilter, optional = false, player: PlayerIndex = this.me): string | null {
     const targets = this.targets({ ...f, heroes: 'none' });
     if (!targets.length) return null;
     const answer = this.ask({ player, prompt: `${this.name} : ${prompt}`, kind: 'target', targets, optional });
-    return answer && typeof answer === 'object' && !Array.isArray(answer) && answer.kind === 'card' ? answer.uid : null;
+    const uid = answer && typeof answer === 'object' && !Array.isArray(answer) && answer.kind === 'card' ? answer.uid : null;
+    if (player === this.me && uid) this.payParade({ kind: 'card', uid });
+    return uid;
   }
 
   option(prompt: string, labels: string[], disabled: boolean[] = []): number {

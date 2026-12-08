@@ -13,7 +13,7 @@ for (const raw of set1.cards) {
   if (!byName.has(key) || /jeton/i.test(def.type)) byName.set(key, def);
 }
 
-/** Jeton par son nom (« Recrue » n'existe pas encore dans le set : Soldat 1/1 par défaut). */
+/** Jeton par son nom (Soldat 1/1 générique s'il n'existe pas dans le set). */
 export function tokenDef(name: string): CardDef {
   return byName.get(norm(name)) ?? normalizeCard({ id: `token-${norm(name)}`, name, type: 'Jeton', subtype: 'Soldat', color: 'Marron', attack: 1, health: 1, showAttack: true, showHealth: true, showSpire: false, set: "D'un monde à l'autre", text: '' } as never);
 }

@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import { abilitiesOf, applyAction, cannotAttackReason, cannotHeroPowerReason, cannotPlayReason, cannotTargetReason, cannotUltimateReason, createGame, defOf } from './game';
 import { isAutomated } from './effects';
-import { categoryOf } from './core';
+import { categoryOf, createToken } from './core';
 import { isLegendDef } from './keywords';
 import { HERO_TYPE } from './rules';
 import { SET1_CARDS } from '../data/pool';
@@ -171,5 +171,24 @@ describe('parties au hasard', () => {
       for (const p of s.players) expect(p.board.length).toBeLessThanOrEqual(6);
     }
     expect(finished).toBeGreaterThan(0);
+  });
+});
+
+describe('Parade', () => {
+  it('cibler une carte avec Parade par un Dessin adverse coûte du mana en plus', () => {
+    const verrou = SET1_CARDS.find(c => c.id === 'tslich-avatar-token-v1')!;
+    const douleur = SET1_CARDS.find(c => /douleur nourrit/i.test(c.name))!;
+    const r = rand(5);
+    let s = structuredClone(ready(3, [douleur]));
+    const v = createToken(s, 1, verrou)!;
+    const d = s.players[0].deck.find(u => s.cards[u].defId.endsWith(douleur.id))!;
+    s = applyAction(s, { type: 'MOVE', uid: d, to: 'hand' }).state;
+    const before = s.players[0].mana.filter(u => !s.cards[u].exhausted).length;
+    s = applyAction(s, { type: 'PLAY_CARD', uid: d }).state;
+    expect(s.resolving?.ask.targets?.some(t => t.kind === 'card' && t.uid === v)).toBe(true);
+    s = applyAction(s, { type: 'CHOOSE', answer: { kind: 'card', uid: v } }).state;
+    s = settle(s, r);
+    const after = s.players[0].mana.filter(u => !s.cards[u].exhausted).length;
+    expect(before - after).toBe(douleur.spire + 1);
   });
 });

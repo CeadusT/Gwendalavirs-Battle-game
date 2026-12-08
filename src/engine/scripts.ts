@@ -288,7 +288,7 @@ const S: Record<string, CardScript> = {
     },
   },
   'custom-1791480872156': { // Hans
-    play: c => { if (c.at(3)) c.token('Recrue'); },
+    play: c => { if (c.at(3)) c.token('Frontalier'); },
     triggers: { died: { when: (_s, x) => self(x), run: c => c.marker(c.pickCard('place un marqueur +1/+1 sur un personnage.', ANY_CHAR)) } },
   },
   'custom-1791496169480': { ultimate: c => { c.s.players[c.me].sabre = true; c.log('Le pouvoir d’Edwin donne désormais +2 ATK et ses attaques ne peuvent pas être ripostées.'); } }, // Sabre d'Edwin
@@ -391,7 +391,6 @@ const S: Record<string, CardScript> = {
     play: c => { const def = setCardByName('Ts’lich du Verrou'); if (def) c.copyToken(def); },
   },
   'tslich-avatar-token-v1': { // Ts'lich du Verrou
-    manual: 'Parade 1 (+1 mana pour le cibler) n’est pas encore automatique.',
     triggers: { spireChanged: { when: (_s, x) => x.event.player === other(x.owner), run: c => c.hit(c.enemyHero, 1) } },
   },
   'custom-1793994311154': { triggers: { spireChanged: { when: (_s, x) => x.event.player === other(x.owner), run: c => c.hit(c.enemyHero, 1) } } }, // Ts'lich
