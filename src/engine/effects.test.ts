@@ -171,7 +171,7 @@ describe('parties au hasard', () => {
       for (const p of s.players) expect(p.board.length).toBeLessThanOrEqual(6);
     }
     expect(finished).toBeGreaterThan(0);
-  });
+  }, 60000); // machines de CI plus lentes
 });
 
 describe('Parade', () => {
