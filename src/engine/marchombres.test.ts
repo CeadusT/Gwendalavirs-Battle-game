@@ -1,6 +1,6 @@
 /* Dagues, Sac marchombre, verrou de Spire, Héros Ts'lich, Coureur des toits, Blocage précis. */
 import { describe, expect, it } from 'vitest';
-import { applyAction, createGame, defOf } from './game';
+import { applyAction, createGame, defOf, manaAvailable } from './game';
 import { createToken, healthOf } from './core';
 import { SET1_CARDS } from '../data/pool';
 import type { Action, Answer, CardDef, DeckList, GameState, PlayerIndex } from './types';
@@ -178,5 +178,23 @@ describe('fenêtre de réponse', () => {
     s = act(s, { type: 'ATTACK', attacker, target: { kind: 'hero', player: 1 } });
     expect(s.pending).toBeNull();
     expect(s.players[1].heroHealth).toBe(s.players[1].heroMaxHealth - 1);
+  });
+});
+
+describe('légendaires permanentes', () => {
+  it('Catalyseur en Ultime : une copie sur le terrain, la carte reste retournée et compte comme volonté', () => {
+    let s = game([ellana, ellana], [byId('custom-1793557585607')]);
+    const cat = s.players[0].mana.find(u => defOf(s, u).id === 'custom-1793557585607')!;
+    s.players[0].spire = 6;
+    s = act(s, { type: 'ULTIMATE', uid: cat });
+    expect(s.cards[cat].zone).toBe('mana');
+    expect(s.cards[cat].flipped).toBe(true);
+    expect(s.players[0].mana).toHaveLength(3);
+    const copy = s.players[0].board.find(u => defOf(s, u).name === 'Catalyseur en surtension');
+    expect(copy).toBeTruthy();
+    // La carte retournée sert toujours à payer.
+    s.players[0].tempMana = 0;
+    for (const u of s.players[0].mana) s.cards[u].exhausted = false;
+    expect(manaAvailable(s, 0)).toBe(3);
   });
 });

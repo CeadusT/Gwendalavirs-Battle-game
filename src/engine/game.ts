@@ -12,7 +12,7 @@ import { shuffle } from './rng';
 import {
   attackOf, categoryOf, changeSpire, checkDeaths, clampSpire, costOf, dealDamage, defOf, drawCards, emit, enterBoard, hasKeyword, healHero,
   heroAttackOf, heroHasReach, isAlly, isSummoningSick, log, manaAvailable, moveTo, newCardInstance, other, payMana, resetCard, spireLocked, endGame,
-  destroyCard, weaponsOf,
+  destroyCard, weaponsOf, createToken,
 } from './core';
 import { abilityReason, answer, drive, extraPlayReason, heroPowerOf, pushEffect, putIntoPlay, scriptOf } from './effects';
 
@@ -407,6 +407,13 @@ function applyRaw(previous: GameState, action: Action): ActionResult {
         }
       }
       record(state, card.owner, card.defId, 'ultimate');
+      // Légendaire permanente (Objet, Personnage avec des PV) : une copie va sur le terrain ;
+      // la carte, elle, reste retournée dans la zone de volonté et compte toujours comme 1 volonté.
+      const ultDef = defOf(state, action.uid);
+      const cat = categoryOf(ultDef);
+      if (cat === 'object' || (cat === 'ally' && ultDef.health > 0)) {
+        createToken(state, card.owner, { ...ultDef, id: `${ultDef.id}-copie` }, cardKeywords(ultDef, spire));
+      }
       pushEffect(state, { kind: 'ultimate', player: card.owner, uid: action.uid, defId: card.defId, spire });
       if (categoryOf(defOf(state, action.uid)) === 'drawing' && canRespond(state, other(card.owner))) state.pending = { kind: 'respond', defender: other(card.owner), uid: action.uid };
       return { state };

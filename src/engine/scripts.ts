@@ -425,8 +425,7 @@ const S: Record<string, CardScript> = {
     play: c => { const { dealt } = c.hitChosen(2, ANY_CHAR, 'inflige 2 blessures à quel allié ?'); if (dealt > 2) c.becomeEternal(true); },
     abilities: [{ label: '1 blessure', cost: tapSelf, run: c => { c.hitChosen(1); } }],
   },
-  'custom-1793557585607': { // Catalyseur en surtension : son Ultime le pose sur le terrain
-    play: c => { if (c.def) c.copyToken(c.def); },
+  'custom-1793557585607': { // Catalyseur en surtension (son Ultime le pose sur le terrain, comme toute légendaire permanente)
     abilities: [{ label: 'Prochaine blessure +1', cost: tapSelf, run: c => c.damageBonus(1) }],
   },
   'custom-1793720558845': { play: c => { const at3 = c.at(3); c.prevent(2); if (at3) c.hitChosen(2); } }, // Paratonnerre improvisé
@@ -621,7 +620,7 @@ const S: Record<string, CardScript> = {
   },
   'custom-1796681086878': { // Sac marchombre
     canPlay: (s, uid) => (faceDownLegends(s, s.cards[uid].owner) - (s.cards[uid].flipped ? 1 : 0) >= 1 ? null : 'Il faut une carte retournée dans ta zone de volonté.'),
-    play: c => { if (c.def) { c.copyToken(c.def); c.log('Le Sac marchombre arrive en jeu : tes prochaines Dagues peuvent y devenir des compteurs.'); } },
+    play: c => c.log('Le Sac marchombre arrive en jeu : tes prochaines Dagues peuvent y devenir des compteurs.'),
   },
   'custom-1796571917269': { // Marchand
     abilities: [{ label: 'Détruire un objet non légendaire', cost: tapSelf, run: c => c.destroy(c.pickCard('détruire quel objet non légendaire ?', { heroes: 'none', kind: 'object', nonLegend: true })) }],
