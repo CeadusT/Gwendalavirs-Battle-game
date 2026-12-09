@@ -251,20 +251,19 @@ describe('retours du 9 décembre', () => {
     expect(s.players[1].heroHealth).toBe(s.players[1].heroMaxHealth - 3);
   });
 
-  it('prévention partielle : 1 blessure sur 2 prévenue, la 2e prévention reste pour la suivante', () => {
+  it('une prévention ne couvre qu’une instance : le reste disparaît', () => {
     let s = game([ellana, ellana], [byId('ELL-DAG-05')]);
-    s.players[1].prevent = 2; s.players[1].preventUntil = s.turn;
-    const pf = () => { const u = s.players[0].deck.find(x => defOf(s, x).id === 'ELL-DAG-05')!; s = act(s, { type: 'MOVE', uid: u, to: 'hand' }); return u; };
-    // 1re instance : 2 blessures → 2 prévenues ; on teste avec 1 blessure via une Dague.
+    s.players[1].prevent = 3; s.players[1].preventUntil = s.turn;
     const d = createToken(s, 0, byId('ELL-DAG-02'))!;
     s = act(s, { type: 'ABILITY', uid: d, index: 0 });
-    s = choose(s, { kind: 'hero', player: 1 });
-    expect(s.players[1].prevent).toBe(1);
+    s = choose(s, { kind: 'hero', player: 1 }); // 1 blessure, entièrement prévenue
     expect(s.players[1].heroHealth).toBe(s.players[1].heroMaxHealth);
-    const card = pf();
-    s = act(s, { type: 'PLAY_CARD', uid: card });
+    expect(s.players[1].prevent).toBe(0);
+    const u = s.players[0].deck.find(x => defOf(s, x).id === 'ELL-DAG-05')!;
+    s = act(s, { type: 'MOVE', uid: u, to: 'hand' });
+    s = act(s, { type: 'PLAY_CARD', uid: u });
     s = choose(s, { kind: 'hero', player: 1 });
-    expect(s.players[1].heroHealth).toBe(s.players[1].heroMaxHealth - 1); // 2 blessures, 1 prévenue
+    expect(s.players[1].heroHealth).toBe(s.players[1].heroMaxHealth - 2);
   });
 
   it('« Je deviens Éternel » : Pris dans les courants reste sur le terrain à la Spire 4', () => {

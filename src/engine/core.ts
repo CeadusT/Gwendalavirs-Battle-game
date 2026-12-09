@@ -265,8 +265,11 @@ export function dealDamage(state: GameState, target: Target, amount: number, opt
     const prevented = Math.min(op.prevent, value);
     op.prevent -= prevented;
     value -= prevented;
-    // Blocage précis : ses 2 blessures sont toutes prévenues → son effet de Spire impaire.
-    if (op.prevent === 0 && op.blocage && op.blocage.turn === state.turn) {
+    // Une prévention couvre une seule instance de blessures : le reste disparaît
+    // (sauf Forteresse imprenable, active jusqu'au prochain tour de son joueur).
+    if (!op.fortress) op.prevent = 0;
+    // Blocage précis : exactement 2 blessures prévenues → son effet de Spire impaire.
+    if (prevented === 2 && op.blocage && op.blocage.turn === state.turn) {
       state.queue.push({ kind: 'trigger', player: owner, uid: null, defId: op.blocage.defId, spire: op.spire, event: 'prevented', data: { event: { type: 'prevented', player: owner } } });
       op.blocage = null;
     }
