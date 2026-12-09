@@ -690,7 +690,7 @@ export function GameScreen({ initial, hotseat: localHotseat, onRematch, onQuit, 
             <div className="ask-prompt">{ask.prompt}</div>
             {ask.kind === 'target' && (() => {
               // Cibles hors du plateau visible (défausse, deck…) : affichées ici.
-              const hidden = (ask.targets ?? []).filter(t => t.kind === 'card' && !['board', 'mana', 'hand'].includes(state.cards[t.uid]?.zone ?? '')) as { kind: 'card'; uid: string }[];
+              const hidden = (ask.targets ?? []).filter(t => t.kind === 'card' && !!state.cards[t.uid] && !['board', 'mana', 'hand'].includes(state.cards[t.uid].zone)) as { kind: 'card'; uid: string }[];
               return (
                 <>
                   <div className="ask-sub">{hidden.length ? 'Choisis une carte :' : 'Clique sur une cible en surbrillance.'}</div>
@@ -739,7 +739,7 @@ export function GameScreen({ initial, hotseat: localHotseat, onRematch, onQuit, 
               {state.players[ask.player].name} · {ask.min === ask.max ? `${ask.min} carte${(ask.max ?? 0) > 1 ? 's' : ''}` : `de ${ask.min ?? 0} à ${ask.max} cartes`} · {picked.length} choisie{picked.length > 1 ? 's' : ''}
             </p>
             <div className="dialog-cards">
-              {(ask.cards ?? []).map(uid => {
+              {(ask.cards ?? []).filter(uid => state.cards[uid]).map(uid => {
                 const chosen = picked.includes(uid);
                 return (
                   <button key={uid} style={{ border: 0, background: 'none', padding: 0, cursor: 'pointer', outline: chosen ? '4px solid #e8c25a' : 'none', borderRadius: 12 }}

@@ -362,7 +362,9 @@ function runRef(state: GameState, ref: EffectRef, answers: Answer[]): { state: G
     else if (ref.kind === 'trigger') script?.triggers?.[ref.event as GameEvent['type']]?.run(ctx);
     return { state: work };
   } catch (e) {
-    if (e instanceof NeedAnswer) return { state, ask: e.ask };
+    // Question : on renvoie l'état tel qu'il est à ce moment (jetons créés, cartes piochées…),
+    // pour l'affichage. L'effet sera rejoué depuis « base » avec les réponses.
+    if (e instanceof NeedAnswer) return { state: work, ask: e.ask };
     throw e;
   }
 }
@@ -377,7 +379,7 @@ export function drive(state: GameState): GameState {
     const base: GameState = { ...s, queue: rest };
     const result = runRef(base, ref, []);
     if (result.ask) {
-      s = { ...base, resolving: { ref, base, answers: [], ask: result.ask } };
+      s = { ...result.state, resolving: { ref, base, answers: [], ask: result.ask } };
       break;
     }
     s = result.state;
@@ -410,7 +412,7 @@ export function answer(state: GameState, value: Answer): { state: GameState; err
   }
   const answers = [...r.answers, value];
   const result = runRef(r.base, r.ref, answers);
-  if (result.ask) return { state: { ...r.base, resolving: { ...r, answers, ask: result.ask } } };
+  if (result.ask) return { state: { ...result.state, resolving: { ...r, answers, ask: result.ask } } };
   return { state: drive({ ...result.state, resolving: null }) };
 }
 

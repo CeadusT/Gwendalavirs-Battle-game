@@ -311,3 +311,22 @@ describe('retours du 9 décembre', () => {
     expect((s.played ?? []).map(e => e.how)).toEqual(['ability', 'sacrifice']);
   });
 });
+
+describe('questions au milieu d’un effet', () => {
+  it('Précision des Marchombres : la Dague créée existe à l’écran quand on demande laquelle sacrifier, même terrain plein', () => {
+    let s = game([ellana, ellana], [byId('ELL-DAG-08')]);
+    for (let i = 0; i < 5; i++) createToken(s, 0, byId('ELL-DAG-02'));
+    s.players[0].spire = 6;
+    const p = s.players[0].mana.find(u => defOf(s, u).id === 'ELL-DAG-08')!;
+    s = act(s, { type: 'ULTIMATE', uid: p });
+    let guard = 0;
+    while (s.resolving && s.phase === 'playing' && guard++ < 30) {
+      const a = s.resolving.ask;
+      for (const t of a.targets ?? []) if (t.kind === 'card') expect(s.cards[t.uid]).toBeTruthy();
+      for (const u of a.cards ?? []) expect(s.cards[u]).toBeTruthy();
+      const mine = (a.targets ?? []).find(t => t.kind === 'card' && s.cards[t.uid].owner === 0);
+      s = choose(s, a.kind === 'target' ? (mine ?? a.targets?.find(t => t.kind === 'hero') ?? null) : a.kind === 'confirm' ? false : null);
+    }
+    expect(s.players[0].board.length).toBeLessThanOrEqual(6); // 1, 3, 5, 7… blessures : la partie peut finir avant
+  });
+});
