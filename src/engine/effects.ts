@@ -180,6 +180,8 @@ export class Ctx {
   /** Inflige des blessures ; un Dessin qui vise le Héros adverse peut être intercepté. */
   hit(target: Target | null, amount: number, noIntercept = false, noRespond = false): number {
     if (!target || amount <= 0) return 0;
+    // Adrénaline : vos Dessins Foudre infligent 1 blessure de plus ce tour.
+    if (this.fromDrawing && /foudre/i.test(this.def?.subtype ?? '') && this.s.players[this.me].foudreBonusTurn === this.s.turn) amount += 1;
     // Rapide : le joueur visé peut répondre à toute instance de blessures.
     const victim = target.kind === 'hero' ? target.player : this.s.cards[target.uid]?.owner;
     if (!noRespond && victim !== undefined) {
@@ -364,7 +366,11 @@ function runRef(state: GameState, ref: EffectRef, answers: Answer[]): { state: G
   } catch (e) {
     // Question : on renvoie l'état tel qu'il est à ce moment (jetons créés, cartes piochées…),
     // pour l'affichage. L'effet sera rejoué depuis « base » avec les réponses.
-    if (e instanceof NeedAnswer) return { state: work, ask: e.ask };
+    if (e instanceof NeedAnswer) {
+      // Partie finie en cours d'effet : plus de question à poser.
+      if (work.phase === 'over') return { state: work };
+      return { state: work, ask: e.ask };
+    }
     throw e;
   }
 }
@@ -483,6 +489,9 @@ hooks.onEvent = (state, e) => {
   if ((e.type === 'died' || e.type === 'discarded') && e.defId) push(e.uid ?? null, e.defId, e.player);
 };
 
+hooks.spireLock = (state, player) =>
+  state.players[other(player)].board.some(uid => state.cards[uid] && !!scriptOf(defOf(state, uid))?.locksEnemySpire);
+
 hooks.staticBonus = (state, uid) => {
   const card = state.cards[uid];
   const fn = scriptOf(state.defs[card.defId])?.staticBonus;
@@ -512,7 +521,11 @@ export function abilityReason(state: GameState, uid: string, index: number): str
   const ability = scriptOf(defOf(state, uid))?.abilities?.[index];
   if (!card || !ability) return 'Capacité introuvable.';
   if (state.phase !== 'playing') return 'La partie n’est pas en cours.';
-  if (state.resolving || state.pending) return 'Un effet est en cours.';
+  if (state.resolving) return 'Un effet est en cours.';
+  // Fenêtre de réponse : seul le défenseur, et seulement une capacité rapide (Gommeur…).
+  if (state.pending && !(state.pending.kind === 'respond' && card.owner === state.pending.defender && ability.quick)) return 'Un effet est en cours.';
+  if (card.owner !== state.active && !ability.quick) return "Ce n'est pas ton tour.";
+  if ((card.noAbilityTurn ?? 0) === state.turn) return 'Cette carte ne peut pas utiliser ses capacités ce tour-ci.';
   if ((ability.zone ?? 'board') !== card.zone) return 'La carte doit être en jeu.';
   const cost = ability.cost ?? {};
   if (cost.tap && card.exhausted) return 'Cette carte est déjà engagée.';

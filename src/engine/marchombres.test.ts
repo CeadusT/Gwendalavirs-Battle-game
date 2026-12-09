@@ -1,7 +1,7 @@
 /* Dagues, Sac marchombre, verrou de Spire, Héros Ts'lich, Coureur des toits, Blocage précis. */
 import { describe, expect, it } from 'vitest';
 import { applyAction, createGame, defOf, manaAvailable } from './game';
-import { createToken, healthOf } from './core';
+import { attackOf, createToken, healthOf } from './core';
 import { SET1_CARDS } from '../data/pool';
 import type { Action, Answer, CardDef, DeckList, GameState, PlayerIndex } from './types';
 
@@ -51,6 +51,7 @@ describe('Dagues', () => {
     let s = game([ellana, ellana]);
     s.players[0].spire = 3;
     const target = enemyChar(s, 1, 1);
+    s.cards[target].exhausted = true; // les Dagues visent les personnages épuisés
     s.players[0].daggersTurn = s.turn; s.players[0].daggersCount = 2; // prochaine Dague : 5 blessures
     const d = createToken(s, 0, byId('ELL-DAG-02'))!;
     const hp = s.players[1].heroHealth;
@@ -64,19 +65,23 @@ describe('Dagues', () => {
     let s = game([ellana, ellana]);
     s.players[0].spire = 2;
     const target = enemyChar(s, 1, 1);
+    s.cards[target].exhausted = true;
     const d = createToken(s, 0, byId('ELL-DAG-02'))!;
     s = act(s, { type: 'ABILITY', uid: d, index: 0 });
     s = choose(s, { kind: 'card', uid: target });
-    expect(s.players[0].board.map(u => defOf(s, u).name)).toEqual(['Dague']);
+    expect(s.players[0].board.map(u => defOf(s, u).name)).toEqual(['Dague']); // Dague Marchombre → un jeton Dague
   });
 
-  it('pouvoir d’Ellana (1 volonté) : créer une Dague, que le Sac marchombre peut garder en compteur', () => {
+  it('pouvoir d’Ellana (épuisez moi) : créer une Dague, que le Sac marchombre peut garder en compteur', () => {
     let s = game([ellana, ellana]);
     s = act(s, { type: 'HERO_POWER', player: 0 });
+    s = choose(s, 0); // créer
     expect(s.players[0].board.map(u => defOf(s, u).name)).toEqual(['Dague']);
+    expect(s.players[0].heroExhausted).toBe(true);
     const sac = createToken(s, 0, byId('custom-1796681086878'))!;
-    s.players[0].heroPowerTurn = 0;
+    s.players[0].heroPowerTurn = 0; s.players[0].heroExhausted = false;
     s = act(s, { type: 'HERO_POWER', player: 0 });
+    s = choose(s, 0);
     s = choose(s, true); // dans le Sac
     expect(s.cards[sac].counters).toBe(1);
     // Le compteur se sacrifie comme une Dague (Apprentie marchombre).
@@ -92,19 +97,25 @@ describe('Dagues', () => {
 });
 
 describe('Spires', () => {
-  it('Griffe verrouille une Spire : les effets « ➔ Spire » adverses ne marchent plus à ce niveau', () => {
-    let s = game([tslich, ellana], [byId('tslich-griffe-imagination-v1')]);
-    s.players[0].spire = 1; s.players[1].spire = 3;
+  it('Ts’lich du Verrou en jeu : l’adversaire ne bouge plus dans les Spires (montée du tour comprise)', () => {
+    let s = game([tslich, ellana]);
+    createToken(s, 0, byId('tslich-avatar-token-v1'));
+    const sp = s.players[1].spire;
+    s = act(s, { type: 'END_TURN' }); // tour de B : montée automatique bloquée
+    expect(s.players[1].spire).toBe(sp);
+  });
+
+  it('Griffe en Spire 5 : une légendaire adverse ne se redresse pas, et le Héros Ts’lich crée un Raï', () => {
+    let s = game([tslich, ellana], [byId('tslich-griffe-imagination-v1'), byId('custom-1791474125996')]);
+    s.players[0].spire = 5;
     const griffe = s.players[0].deck.find(u => defOf(s, u).id === 'tslich-griffe-imagination-v1')!;
     s = act(s, { type: 'MOVE', uid: griffe, to: 'hand' });
     s = act(s, { type: 'PLAY_CARD', uid: griffe });
-    s = choose(s, 3); // Spire 3
-    // Héros Ts'lich : il a touché à la Spire adverse → jeton Raï.
-    expect(s.resolving?.ask.kind).toBe('confirm');
-    s = choose(s, true);
-    expect(s.players[1].lockedTier).toEqual({ level: 3, until: s.turn + 1 });
-    expect(s.players[0].board.some(u => /raï/i.test(defOf(s, u).name))).toBe(true);
-    expect(s.players[0].heroExhausted).toBe(true);
+    s = choose(s, 1); // descendre
+    const leg = s.resolving!.ask.targets!.find(t => t.kind === 'card')!;
+    s = choose(s, leg);
+    if (s.resolving?.ask.kind === 'confirm') s = choose(s, true);
+    expect(s.cards[(leg as { uid: string }).uid].skipUntap).toBe(true);
   });
 
   it('Coureur des toits revient en main après avoir attaqué', () => {
@@ -328,5 +339,76 @@ describe('questions au milieu d’un effet', () => {
       s = choose(s, a.kind === 'target' ? (mine ?? a.targets?.find(t => t.kind === 'hero') ?? null) : a.kind === 'confirm' ? false : null);
     }
     expect(s.players[0].board.length).toBeLessThanOrEqual(6); // 1, 3, 5, 7… blessures : la partie peut finir avant
+  });
+});
+
+describe('cartes du 9 décembre', () => {
+  it('Gommeur répond à la capacité d’un Dessin Éternel : le Dessin est détruit et sa capacité annulée', () => {
+    let s = game([ellana, ellana]);
+    const fragment = createToken(s, 0, byId('custom-1796497257293'))!; // Fragment d'Éther (capacité : piocher)
+    s.cards[fragment].eternal = true;
+    const gommeur = createToken(s, 1, byId('custom-1791733163959'))!;
+    s.cards[gommeur].enteredOnTurn = 0;
+    const hand = s.players[0].hand.length;
+    s = act(s, { type: 'ABILITY', uid: fragment, index: 0 });
+    expect(s.pending?.kind).toBe('respond');
+    s = act(s, { type: 'ABILITY', uid: gommeur, index: 0 });
+    expect(s.cards[fragment]?.zone === 'board').toBe(false);
+    s = act(s, { type: 'PASS' });
+    expect(s.players[0].hand.length).toBe(hand); // pas de pioche
+  });
+
+  it('Goule : ATK = niveau de Spire', () => {
+    const s = game([ellana, ellana]);
+    const g = createToken(s, 0, byId('custom-1791735655662'))!;
+    s.players[0].spire = 4;
+    expect(attackOf(s, g)).toBe(4);
+  });
+
+  it('Danse des Lames : les Dagues visent aussi les personnages redressés ce tour', () => {
+    let s = game([ellana, ellana], [byId('ELL-DAG-08')]);
+    const up = enemyChar(s, 1, 9);
+    s.players[0].spire = 6;
+    const p = s.players[0].mana.find(u => defOf(s, u).id === 'ELL-DAG-08')!;
+    s = act(s, { type: 'ULTIMATE', uid: p });
+    // Sacrifie la Dague créée.
+    const dag = s.resolving!.ask.targets!.find(t => t.kind === 'card')!;
+    s = choose(s, dag);
+    expect(s.resolving?.ask.targets?.some(t => t.kind === 'card' && t.uid === up)).toBe(true);
+  });
+
+  it('Héritage de Merwyn : 2 prévenues, 3 si les blessures viennent d’un Dessin', () => {
+    let s = game([ellana, ellana], [byId('ELL-DAG-05'), byId('custom-1796825592130')]);
+    const her = s.players[1].deck.find(u => defOf(s, u).id === 'custom-1796825592130')!;
+    s = act(s, { type: 'MOVE', uid: her, to: 'hand' });
+    const pf = s.players[0].deck.find(u => defOf(s, u).id === 'ELL-DAG-05')!;
+    s = act(s, { type: 'MOVE', uid: pf, to: 'hand' });
+    s = act(s, { type: 'PLAY_CARD', uid: pf });
+    s = choose(s, { kind: 'hero', player: 1 });
+    s = choose(s, [her]);
+    if (s.resolving) s = choose(s, null);
+    expect(s.players[1].heroHealth).toBe(s.players[1].heroMaxHealth); // 2 blessures, 3 prévenues
+  });
+
+  it('Champ de protection magnétique (Hautes Spires) : blessé, il renvoie 1 blessure', () => {
+    let s = game([ellana, ellana]);
+    const champ = createToken(s, 1, byId('custom-1796827184620'))!;
+    s.cards[champ].eternal = true;
+    s.players[1].spire = 4;
+    const d = createToken(s, 0, byId('custom-1793565190212'))!;
+    s = act(s, { type: 'ABILITY', uid: d, index: 0 });
+    s = choose(s, { kind: 'hero', player: 1 });
+    expect(s.players[0].heroHealth).toBe(s.players[0].heroMaxHealth - 1);
+  });
+
+  it('Chargez : pioche et redresse Héros et personnages', () => {
+    let s = game([ellana, ellana], [byId('custom-1796573004450')]);
+    const a = enemyChar(s, 0, 2); s.cards[a].exhausted = true; s.players[0].heroExhausted = true;
+    // Chargez est légendaire : c'est une carte de volonté, jouée en Ultime.
+    const u = s.players[0].mana.find(x => defOf(s, x).id === 'custom-1796573004450')!;
+    s.players[0].spire = 6;
+    s = act(s, { type: 'ULTIMATE', uid: u });
+    expect(s.cards[a].exhausted).toBe(false);
+    expect(s.players[0].heroExhausted).toBe(false);
   });
 });

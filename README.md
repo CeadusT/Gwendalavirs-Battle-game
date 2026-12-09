@@ -3,7 +3,7 @@
 Application à installer (Windows, macOS, Linux) pour jouer à **Gwendalavir’s Battle**, le TCG.
 Les decks se construisent dans le [deckbuilder](https://ceadust.github.io/Gwendalavirs-Battle/), puis s’importent ici.
 
-Version actuelle : **0.10**.
+Version actuelle : **0.11**.
 - Partie locale à deux joueurs sur le même ordinateur, **ou en ligne** : un joueur héberge et donne un code, l’autre le tape pour rejoindre.
 - Plateau façon Hearthstone et règles actuelles (mana légendaire, Spire qui monte seule, Interception).
 - Le set « D’un monde à l’autre » est intégré, avec un éditeur de deck.

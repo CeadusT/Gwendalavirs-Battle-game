@@ -53,6 +53,7 @@ export interface CardInstance {
   skipUntap: boolean;     // ne se redresse pas au début du prochain tour de son propriétaire
   token: boolean;         // jeton : disparaît quand il quitte le terrain
   noAttackTurn: number;   // ne peut pas attaquer pendant ce tour
+  noAbilityTurn?: number; // ne peut pas utiliser ses capacités pendant ce tour (Gommeur, Prison de lumière)
   untapAtEnd: boolean;    // se redresse à la fin du tour (ex. Maniel après un combat gagné)
   onceTurn: number;       // tour où sa capacité « une fois par tour » a servi
   /** Corruption silencieuse : si son propriétaire l'utilise pour la mana, il subit des blessures. */
@@ -94,6 +95,9 @@ export interface PlayerState {
   daggersNoInterceptTurn: number; // Course sur les toits : les Dagues ignorent Interception
   lockedTier: { level: number; until: number } | null; // Griffe : ses effets « ➔ Spire X » ne marchent pas à ce niveau
   blocage: { turn: number; defId: string } | null;     // Blocage précis : effet si ses 2 blessures sont prévenues
+  preventDrawingBonus?: { turn: number; amount: number }; // Héritage de Merwyn : +1 prévenue si les blessures viennent d'un Dessin
+  foudreBonusTurn?: number;  // Adrénaline : vos Dessins Foudre infligent +1 ce tour
+  daggersAnyTurn?: number;   // Danse des Lames : vos Dagues peuvent viser les personnages redressés ce tour
   spire: number;           // 0 à 6, monte de 1 au début de chaque tour (sauf le premier)
   turnsPlayed: number;     // nombre de tours commencés
   mulliganDone: boolean;
@@ -131,6 +135,8 @@ export interface PendingRespond {
   /** Attaque en attente (sinon : carte adverse jouée, uid). */
   attack?: { attacker: Attacker; target: Target };
   uid?: string;
+  /** La réponse vise une capacité (uid = la carte qui l'utilise). */
+  ability?: boolean;
 }
 
 /** Carte jouée (historique et mise en avant). */

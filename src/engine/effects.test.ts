@@ -194,7 +194,8 @@ describe('parties au hasard', () => {
 
 describe('Parade', () => {
   it('cibler une carte avec Parade par un Dessin adverse coûte du mana en plus', () => {
-    const verrou = SET1_CARDS.find(c => c.id === 'tslich-avatar-token-v1')!;
+    // Carte d'essai avec Parade 1 (plus aucune carte du set ne l'a pour l'instant).
+    const verrou = { ...SET1_CARDS.find(c => c.id === 'tslich-avatar-token-v1')!, id: 'parade-test', text: '<b>Parade 1</b>' };
     const douleur = SET1_CARDS.find(c => /douleur nourrit/i.test(c.name))!;
     const r = rand(5);
     let s = structuredClone(ready(3, [douleur]));

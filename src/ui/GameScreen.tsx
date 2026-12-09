@@ -326,7 +326,12 @@ export function GameScreen({ initial, hotseat: localHotseat, onRematch, onQuit, 
   };
 
   const select = (attacker: string, e?: ReactMouseEvent) => {
-    if (!myTurn || !canAct) return;
+    // Pendant le tour adverse (ou une réponse) : seulement les capacités rapides (Gommeur…).
+    if (!myTurn || !canAct) {
+      const quick = attacker === HERO_ATTACKER ? [] : abilitiesOf(state, attacker).filter(a => !a.reason);
+      if (e && quick.length) openMenu(e, [{ label: defOf(state, attacker).name, header: true }, ...quick.map(ab => ({ label: ab.label, action: () => dispatch({ type: 'ABILITY', uid: attacker, index: ab.index }) }))]);
+      return;
+    }
     if (selected === attacker) return setSelected(null);
     const reason = cannotAttackReason(state, attacker);
     const abilities = attacker === HERO_ATTACKER ? [] : abilitiesOf(state, attacker);
@@ -642,7 +647,7 @@ export function GameScreen({ initial, hotseat: localHotseat, onRematch, onQuit, 
           const pend = state.pending;
           const what = pend.attack
             ? `${pend.attack.attacker === HERO_ATTACKER ? `Le Héros de ${state.players[state.active].name}` : defOf(state, pend.attack.attacker).name} attaque ${pend.attack.target.kind === 'hero' ? 'ton Héros' : defOf(state, pend.attack.target.uid).name}`
-            : pend.uid && state.cards[pend.uid] ? `${state.players[state.active].name} joue ${defOf(state, pend.uid).name}` : 'Ton adversaire agit';
+            : pend.uid && state.cards[pend.uid] ? `${state.players[state.active].name} ${pend.ability ? 'utilise la capacité de' : 'joue'} ${defOf(state, pend.uid).name}` : 'Ton adversaire agit';
           return (
             <div className="ask ask--respond">
               {pend.uid && state.cards[pend.uid] && (
@@ -651,7 +656,7 @@ export function GameScreen({ initial, hotseat: localHotseat, onRematch, onQuit, 
               <div>
                 <div className="ask-who">Réponse · {state.players[viewer].name}</div>
                 <div className="ask-prompt">{what}</div>
-                <div className="ask-sub">Tu peux jouer une carte rapide de ta main (elles brillent), puis « Passer ».</div>
+                <div className="ask-sub">Tu peux jouer une carte rapide de ta main (elles brillent){pend.ability ? ' ou utiliser une capacité rapide (clic sur la carte)' : ''}, puis « Passer ».</div>
                 <div className="ask-buttons"><button className="btn btn-primary" onClick={() => dispatch({ type: 'PASS' })}>Passer</button></div>
               </div>
             </div>

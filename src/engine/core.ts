@@ -16,7 +16,7 @@ const ZONES = ['deck', 'hand', 'board', 'mana', 'discard', 'aside'] as const;
 /* ---------- Branchements des effets de cartes ---------- */
 
 export interface GameEvent {
-  type: 'spireChanged' | 'died' | 'dealtDamage' | 'attacked' | 'played' | 'entered' | 'discarded' | 'killed' | 'targetedMana' | 'touchedSpire' | 'prevented';
+  type: 'spireChanged' | 'died' | 'dealtDamage' | 'attacked' | 'played' | 'entered' | 'discarded' | 'killed' | 'targetedMana' | 'touchedSpire' | 'prevented' | 'heroDamaged';
   player: PlayerIndex;      // joueur concerné (qui change de Spire, propriétaire de la carte…)
   uid?: string;
   defId?: string;
@@ -32,6 +32,8 @@ export const hooks = {
   cost: (_s: GameState, uid: string): number => _s.defs[_s.cards[uid].defId].spire,
   /** Un événement s'est produit : ajoute les déclencheurs à la file. */
   onEvent: (_s: GameState, _e: GameEvent): void => undefined,
+  /** Verrou de Spire venant d'une carte en jeu (Ts'lich du Verrou). */
+  spireLock: (_s: GameState, _p: PlayerIndex): boolean => false,
 };
 
 export function emit(state: GameState, event: GameEvent) {
@@ -43,7 +45,8 @@ export function emit(state: GameState, event: GameEvent) {
 export const other = (p: PlayerIndex): PlayerIndex => (p === 0 ? 1 : 0);
 export const defOf = (state: GameState, uid: string): CardDef => state.defs[state.cards[uid].defId];
 /** Catégorie d'une carte : une arme (Equipement Héroïque) est toujours un Objet. */
-export const categoryOf = (def: CardDef): Category => (isWeapon(def) ? 'object' : typeCategory(def.type));
+/** Catégorie d'une carte. Un Jeton de sous-type Objet (le jeton Dague) est un Objet. */
+export const categoryOf = (def: CardDef): Category => (isWeapon(def) || (/jeton/i.test(def.type) && /objet/i.test(def.subtype)) ? 'object' : typeCategory(def.type));
 const hasStats = (def: CardDef) => def.attack > 0 || def.health > 0;
 
 export function hasKeyword(state: GameState, uid: string, keyword: string): boolean {
@@ -262,8 +265,11 @@ export function dealDamage(state: GameState, target: Target, amount: number, opt
   // Prévention du joueur visé (Mur d'eau, Blindage…).
   const op = state.players[owner];
   if (value > 0 && op.prevent > 0 && op.preventUntil >= state.turn) {
-    const prevented = Math.min(op.prevent, value);
-    op.prevent -= prevented;
+    // Héritage de Merwyn : 1 blessure de plus prévenue si elles viennent d'un Dessin.
+    const fromDrawing = !!opts.source && !!state.cards[opts.source] && categoryOf(defOf(state, opts.source)) === 'drawing';
+    const bonus = fromDrawing && op.preventDrawingBonus?.turn === state.turn ? op.preventDrawingBonus.amount : 0;
+    const prevented = Math.min(op.prevent + bonus, value);
+    op.prevent = Math.max(0, op.prevent - Math.max(0, prevented - bonus));
     value -= prevented;
     // Une prévention couvre une seule instance de blessures : le reste disparaît
     // (sauf Forteresse imprenable, active jusqu'au prochain tour de son joueur).
@@ -281,6 +287,7 @@ export function dealDamage(state: GameState, target: Target, amount: number, opt
     op.shields -= absorbed;
     const rest = value - absorbed;
     op.heroHealth -= rest;
+    if (rest > 0) emit(state, { type: 'heroDamaged', player: owner, amount: rest, uid: opts.source ?? undefined });
     const shieldNote = absorbed ? ` (${absorbed} absorbée${absorbed > 1 ? 's' : ''} par les boucliers)` : '';
     log(state, owner, 'damage', `${reason} : ${value} blessure${value > 1 ? 's' : ''} au Héros de ${op.name}${shieldNote}, reste ${op.heroHealth} PV.`);
     checkHeroes(state);
@@ -327,11 +334,13 @@ export function checkDeaths(state: GameState, killer?: { attacker: Attacker; pla
 
 export const clampSpire = (value: number) => Math.max(RULES.spireMin, Math.min(RULES.spireMax, value));
 export const spireLocked = (state: GameState) => state.players.some(p => p.spireLockUntil >= state.turn);
+/** Ce joueur ne peut pas bouger dans les Spires (Verrou dans les Spires, ou Ts'lich du Verrou adverse en jeu). */
+export const spireLockedFor = (state: GameState, player: PlayerIndex) => spireLocked(state) || hooks.spireLock(state, player);
 
 /** Change la Spire d'un joueur (bloqué par le Verrou dans les Spires). Renvoie le déplacement réel. */
 export function changeSpire(state: GameState, player: PlayerIndex, delta: number, reason = 'effet'): number {
   const p = state.players[player];
-  if (spireLocked(state)) {
+  if (spireLockedFor(state, player)) {
     log(state, player, 'spire', `Verrou dans les Spires : ${p.name} ne peut pas changer de Spire.`);
     return 0;
   }

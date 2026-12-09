@@ -11,7 +11,7 @@ import { activeText, cardKeywords, isLegendDef, isQuick } from './keywords';
 import { shuffle } from './rng';
 import {
   attackOf, categoryOf, changeSpire, checkDeaths, clampSpire, costOf, dealDamage, defOf, drawCards, emit, enterBoard, hasKeyword, healHero,
-  heroAttackOf, heroHasReach, isAlly, isSummoningSick, log, manaAvailable, moveTo, newCardInstance, other, payMana, resetCard, spireLocked, endGame,
+  heroAttackOf, heroHasReach, isAlly, isSummoningSick, log, manaAvailable, moveTo, newCardInstance, other, payMana, resetCard, spireLockedFor, endGame,
   destroyCard, weaponsOf, createToken, recordPlayed,
 } from './core';
 import { abilityReason, answer, drive, extraPlayReason, heroPowerOf, pushEffect, putIntoPlay, quickPlayable, scriptOf } from './effects';
@@ -89,6 +89,14 @@ export function cannotTargetReason(state: GameState, target: Target): string | n
 /** Le joueur a-t-il une carte rapide jouable maintenant (pour ouvrir une fenêtre de réponse) ? */
 export const canRespond = (state: GameState, player: PlayerIndex) => quickPlayable(state, player).length > 0;
 
+/** Réponse possible à une capacité : une carte rapide jouable, ou une capacité rapide prête (Gommeur). */
+export const canRespondToAbility = (state: GameState, player: PlayerIndex) =>
+  canRespond(state, player) || state.players[player].board.some(uid => {
+    const card = state.cards[uid];
+    const abilities = scriptOf(defOf(state, uid))?.abilities ?? [];
+    return abilities.some(a => a.quick && !(a.cost?.tap && card.exhausted) && !(isAlly(state, uid) && card.enteredOnTurn === state.turn && !hasKeyword(state, uid, 'Fonceur')));
+  });
+
 /** Note une carte jouée (historique et mise en avant à l'écran). */
 const record = recordPlayed;
 
@@ -133,6 +141,7 @@ export function cannotHeroPowerReason(state: GameState, player: PlayerIndex): st
   if (p.heroPowerTurn === state.turn) return 'Le pouvoir du Héros a déjà été utilisé ce tour-ci.';
   const power = heroPowerOf(state, player);
   if (power && power.cost > manaAvailable(state, player)) return `Il faut ${power.cost} volonté.`;
+  if (power?.tap && p.heroExhausted) return 'Ton Héros est déjà épuisé.';
   return null;
 }
 
@@ -301,6 +310,11 @@ function applyRaw(previous: GameState, action: Action): ActionResult {
       const pending = state.pending;
       if (pending?.kind !== 'respond') return fail('Aucune réponse en attente.');
       state.pending = null;
+      // La carte dont on contrait la capacité a été détruite (Gommeur) : sa capacité ne se résout pas.
+      if (pending.ability && pending.uid && state.cards[pending.uid]?.zone !== 'board') {
+        state.queue = state.queue.filter(r => !(r.kind === 'ability' && r.uid === pending.uid));
+        log(state, pending.defender, 'info', 'La capacité est annulée.');
+      }
       if (pending.attack) {
         const { attacker, target } = pending.attack;
         // L'attaquant a pu disparaître pendant la réponse.
@@ -339,7 +353,18 @@ function applyRaw(previous: GameState, action: Action): ActionResult {
       if (ability.cost?.counter) card.counters -= 1;
       if (ability.cost?.tap) card.exhausted = true;
       if (ability.cost?.sacrifice) destroyCard(state, action.uid, owner);
+      const responding = state.pending?.kind === 'respond' && owner === state.pending.defender;
+      const before = state.queue.length;
       pushEffect(state, ref);
+      if (responding) {
+        // Capacité utilisée en réponse (Gommeur…) : elle se résout d'abord.
+        const added = state.queue.splice(before);
+        for (const r of added) r.response = true;
+        state.queue.unshift(...added);
+      } else if (owner === state.active && canRespondToAbility(state, other(owner))) {
+        // Rapide « en réponse à une capacité » (Vent désorientant, Gommeur).
+        state.pending = { kind: 'respond', defender: other(owner), uid: action.uid, ability: true };
+      }
       return { state };
     }
 
@@ -376,6 +401,7 @@ function applyRaw(previous: GameState, action: Action): ActionResult {
         return { state };
       }
       payMana(state, action.player, power.cost);
+      if (power.tap) p.heroExhausted = true; // « Épuisez moi : … »
       record(state, action.player, p.heroDefId, 'power');
       log(state, action.player, 'play', `${p.name} utilise le pouvoir de ${state.defs[p.heroDefId!].name} : ${power.label}.`);
       pushEffect(state, { kind: 'power', player: action.player, uid: null, defId: p.heroDefId, spire: p.spire });
@@ -390,7 +416,7 @@ function applyRaw(previous: GameState, action: Action): ActionResult {
       const spire = p.spire;
       card.flipped = true;
       log(state, card.owner, 'play', `${p.name} joue l’Ultime ${defOf(state, action.uid).name} !`);
-      if (RULES.spireAfterUltimate !== null && !spireLocked(state)) {
+      if (RULES.spireAfterUltimate !== null && !spireLockedFor(state, card.owner)) {
         const before = p.spire;
         p.spire = clampSpire(RULES.spireAfterUltimate);
         if (p.spire !== before) {
