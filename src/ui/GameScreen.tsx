@@ -480,6 +480,20 @@ export function GameScreen({ initial, hotseat: localHotseat, onRematch, onQuit, 
         {/* Héros */}
         <div className={`heroWrap${player === state.active && state.phase === 'playing' ? ' is-active' : ''}`} style={{ top: POS.hero[pos] }}>
           {player === state.active && state.phase === 'playing' && <div className="turn-flag">{mine ? 'À toi de jouer' : `Au tour de ${p.name}`}</div>}
+          {/* Cartes attachées au Héros (Sabre d'Edwin) : le Héros devant, la carte attachée dessous, décalée. */}
+          {heroDef && (p.heroAttached?.length ?? 0) > 0 && (
+            <div className="hero-stack">
+              {p.heroAttached!.map((d, i) => state.defs[d] && (
+                <div key={i} className="hero-stack-back" style={{ '--i': i } as CSSProperties}
+                  onMouseEnter={() => setHover({ def: state.defs[d], note: `Attaché à ${heroDef.name}.` })} onMouseLeave={() => setHover(null)}>
+                  <CardView def={state.defs[d]} size={104} />
+                </div>
+              ))}
+              <div className="hero-stack-front" onMouseEnter={() => setHover({ def: heroDef })} onMouseLeave={() => setHover(null)}>
+                <CardView def={heroDef} size={104} />
+              </div>
+            </div>
+          )}
           <div className="hero-name">{heroDef?.name ?? p.name}<br /><small style={{ fontSize: 13, opacity: .8 }}>{p.name}</small></div>
           <div
             data-hit={`h${player}`}

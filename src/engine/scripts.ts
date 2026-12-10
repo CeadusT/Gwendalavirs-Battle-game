@@ -33,6 +33,8 @@ export interface CardScript {
   play?: (c: Ctx) => void;
   ultimate?: (c: Ctx) => void;
   power?: { cost: number; label: string; tap?: boolean; run: (c: Ctx) => void };
+  /** Légendaire qui s'attache au Héros au lieu d'aller sur le terrain (Sabre d'Edwin). */
+  attachToHero?: boolean;
   /** L'adversaire ne peut pas bouger dans les Spires tant que cette carte est en jeu. */
   locksEnemySpire?: boolean;
   /** Jouable en Réaction sous condition (Ordre de l'empereur en Hautes Spires). */
@@ -371,7 +373,7 @@ const S: Record<string, CardScript> = {
   'custom-1791480872156': { // Hans
     triggers: { died: { when: (_s, x) => self(x), run: c => c.marker(c.pickCard('place un marqueur +1/+1 sur un personnage.', ANY_CHAR)) } },
   },
-  'custom-1791496169480': { ultimate: c => { c.s.players[c.me].sabre = true; c.log('Le pouvoir d’Edwin donne désormais +2 ATK et ses attaques ne peuvent pas être ripostées.'); } }, // Sabre d'Edwin
+  'custom-1791496169480': { attachToHero: true, ultimate: c => { c.s.players[c.me].sabre = true; c.log('Le pouvoir d’Edwin donne désormais +2 ATK et ses attaques ne peuvent pas être ripostées.'); } }, // Sabre d'Edwin
   'custom-1791490245024': { staticBonus: (s, uid) => (ownerSpire(s, uid) % 2 === 0 ? { keywords: ['Interception'] } : {}) }, // Légion noire
   'custom-1791492552291': { // Entrainement physique
     play: c => {

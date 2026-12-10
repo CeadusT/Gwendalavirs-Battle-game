@@ -110,6 +110,7 @@ export interface PlayerState {
   tempeteDefId?: string;     // Tempête Furieuse jouée : renvois en main en chaîne
   tripleEternal?: boolean;   // Doppelganger : le prochain Dessin Éternel a son effet triplé
   heroIgnoreInterceptTurn?: number; // Dague Ellana : les attaques du Héros ignorent Interception
+  heroAttached?: string[];   // cartes attachées au Héros (Sabre d'Edwin), affichées sous lui
   spire: number;           // 0 à 6, monte de 1 au début de chaque tour (sauf le premier)
   turnsPlayed: number;     // nombre de tours commencés
   mulliganDone: boolean;
