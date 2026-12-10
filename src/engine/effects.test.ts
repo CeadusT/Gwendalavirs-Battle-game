@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import { abilitiesOf, applyAction, cannotAttackReason, cannotHeroPowerReason, cannotPlayReason, cannotTargetReason, cannotUltimateReason, createGame, defOf } from './game';
 import { isAutomated } from './effects';
-import { categoryOf, createToken } from './core';
+import { boardUsed, categoryOf, createToken } from './core';
 import { isLegendDef } from './keywords';
 import { HERO_TYPE } from './rules';
 import { SET1_CARDS } from '../data/pool';
@@ -186,7 +186,8 @@ describe('parties au hasard', () => {
     for (let seed = 1; seed <= 60; seed++) {
       const s = randomGame(seed);
       if (s.phase === 'over') finished++;
-      for (const p of s.players) expect(p.board.length).toBeLessThanOrEqual(6);
+      // Emplacements pris (les jetons Dague ne comptent pas avec Jamais sans mes lames).
+      for (const p of s.players) expect(boardUsed(s, p.index)).toBeLessThanOrEqual(6);
     }
     expect(finished).toBeGreaterThan(0);
   }, 60000); // machines de CI plus lentes

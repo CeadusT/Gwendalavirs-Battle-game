@@ -355,3 +355,24 @@ describe('Sabre d’Edwin', () => {
     expect(s.players[0].heroNoRiposteTurn).toBe(s.turn);
   });
 });
+
+describe('retours du 10 décembre', () => {
+  it('le jeton Dague est un objet : ni personnage, ni cible de blessures', () => {
+    let s = game([ellana, ellana], [byId('ELL-DAG-05')]);
+    const d = createToken(s, 1, byId(DAGUE))!;
+    s.cards[d].exhausted = true;
+    [s] = play(s, 0, 'ELL-DAG-05');
+    expect((s.resolving?.ask.targets ?? []).some(t => t.kind === 'card' && t.uid === d)).toBe(false);
+  });
+
+  it('Droit à la Gorge : on choisit le camp, puis le personnage à la plus faible ATK de ce camp', () => {
+    let s = game([ellana, ellana], [byId('custom-1793614893355')]);
+    const mineWeak = enemyChar(s, 0, 3, 1);
+    const theirs = enemyChar(s, 1, 3, 2);
+    [s] = play(s, 0, 'custom-1793614893355');
+    expect(s.resolving?.ask.kind).toBe('option');
+    s = choose(s, 0); // camp adverse : son plus faible (2 ATK), pas le mien (1 ATK)
+    expect(s.cards[theirs]?.zone === 'board').toBe(false);
+    expect(s.cards[mineWeak].zone).toBe('board');
+  });
+});

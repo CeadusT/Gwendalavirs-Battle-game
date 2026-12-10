@@ -321,13 +321,17 @@ const S: Record<string, CardScript> = {
   'custom-1793569815343': { triggers: { killed: { when: (_s, x) => self(x) && x.event.amount === 1, run: c => c.draw(1) } } }, // Robin des Bois
   'custom-1793612084441': { play: c => { c.s.players[c.me].freePlayTurn = c.s.turn; c.log('Les cartes de ta main sont gratuites jusqu’à la fin du tour.'); } }, // Héritage d'Ellundril
   'custom-1793612908925': { abilities: [{ label: 'Héros +1 ATK, sans riposte', cost: tapSelf, run: c => { c.heroAtk(1); c.s.players[c.me].heroNoRiposteTurn = c.s.turn; } }] }, // Gant d'Ambarinal
-  'custom-1793614893355': { // Droit à la Gorge
+  'custom-1793614893355': { // Droit à la Gorge : on choisit d'abord le camp
     play: c => {
       const at4 = c.at(4);
-      const chars = [c.opp, c.me].flatMap(p => c.board(p)).filter(u => isAlly(c.s, u) && c.targetable(u));
-      if (!chars.length) return;
+      const sideChars = (p: PlayerIndex) => c.board(p).filter(u => isAlly(c.s, u) && c.targetable(u));
+      const mine = sideChars(c.me), theirs = sideChars(c.opp);
+      if (!mine.length && !theirs.length) return c.log('Aucun personnage à viser.');
+      const pick = c.option(`dans quel camp prendre le personnage avec la plus faible ATK (${at4 ? 'il sera détruit' : 'il retournera dans la main de son propriétaire'}) ?`, ['Camp adverse', 'Mon camp'], [!theirs.length, !mine.length]);
+      const chars = pick === 0 ? theirs : mine;
       const min = Math.min(...chars.map(u => attackOf(c.s, u)));
-      const uid = c.pickCard(`quel personnage à ${min} ATK (la plus faible) ${at4 ? 'détruire' : 'renvoyer en main'} ?`, { ...ANY_CHAR, test: u => attackOf(c.s, u) === min });
+      const lowest = chars.filter(u => attackOf(c.s, u) === min);
+      const uid = lowest.length === 1 ? lowest[0] : c.pickCard(`plusieurs personnages ont ${min} ATK : lequel ?`, { heroes: 'none', kind: 'ally', test: u => lowest.includes(u) });
       if (at4) c.destroy(uid); else c.bounce(uid);
     },
   },

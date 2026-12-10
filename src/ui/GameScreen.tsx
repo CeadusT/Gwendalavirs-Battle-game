@@ -369,11 +369,13 @@ export function GameScreen({ initial, hotseat: localHotseat, onRematch, onQuit, 
     onDragEnd: () => { setDrag(null); setAim(null); setAimed(null); },
   });
 
-  const dropTarget = (accept: (d: { uid: string; from: DragFrom }) => boolean, onDrop: (uid: string) => void) => ({
+  /** onOver : appelé tant qu'une carte acceptée survole la cible (surbrillance de la cible visée). */
+  const dropTarget = (accept: (d: { uid: string; from: DragFrom }) => boolean, onDrop: (uid: string) => void, onOver?: () => void) => ({
     onDragOver: (e: ReactDragEvent) => {
       if (drag && accept(drag)) {
         e.preventDefault();
         e.dataTransfer.dropEffect = 'move';
+        onOver?.();
       }
     },
     onDrop: (e: ReactDragEvent) => {
@@ -497,8 +499,7 @@ export function GameScreen({ initial, hotseat: localHotseat, onRematch, onQuit, 
           <div className="hero-name">{heroDef?.name ?? p.name}<br /><small style={{ fontSize: 13, opacity: .8 }}>{p.name}</small></div>
           <div
             data-hit={`h${player}`}
-            onDragEnter={() => drag && isAttackDrag(drag) && enemyOfActive && setAimed(`h${player}`)}
-            onDragLeave={() => setAimed(a => (a === `h${player}` ? null : a))}
+            onDragLeave={e => !e.currentTarget.contains(e.relatedTarget as Node | null) && setAimed(a => (a === `h${player}` ? null : a))}
             onPointerEnter={() => heroTargetable && setAimed(`h${player}`)}
             onPointerLeave={() => setAimed(a => (a === `h${player}` ? null : a))}
             className={`portrait${aimed === `h${player}` ? ' is-aimed' : ''}${shaking.has(`h${player}`) ? ' is-hit' : ''}${p.heroExhausted ? ' is-tapped' : ''}${selected === HERO_ATTACKER && mine ? ' is-selected' : ''}${heroTargetable ? ' is-target' : ''}${askTargets.has(`h${player}`) ? ' is-choice' : ''}`}
@@ -507,7 +508,7 @@ export function GameScreen({ initial, hotseat: localHotseat, onRematch, onQuit, 
             onContextMenu={e => unpickTarget(e, { kind: 'hero', player }) || heroMenu(e, player)}
             onMouseEnter={() => heroDef && !drag && setHover({ def: heroDef, note: `PV ${p.heroHealth} / ${p.heroMaxHealth}${p.shields ? ` · ${p.shields} bouclier${p.shields > 1 ? 's' : ''}` : ''}` })}
             onMouseLeave={() => setHover(null)}
-            {...(mine ? dragSource(HERO_ATTACKER, 'hero', heroCanAttack && canAct) : dropTarget(d => isAttackDrag(d) && enemyOfActive, uid => attack({ kind: 'hero', player }, uid)))}
+            {...(mine ? dragSource(HERO_ATTACKER, 'hero', heroCanAttack && canAct) : dropTarget(d => isAttackDrag(d) && enemyOfActive, uid => attack({ kind: 'hero', player }, uid), () => aimed !== `h${player}` && setAimed(`h${player}`)))}
           >
             {!heroImage && <div className="portrait-noArt" />}
           </div>
@@ -567,9 +568,8 @@ export function GameScreen({ initial, hotseat: localHotseat, onRematch, onQuit, 
                 onClick={e => (askTargets.has(uid) ? pickTarget({ kind: 'card', uid }) : mine ? select(uid, e) : attackable ? attack({ kind: 'card', uid }) : selected && showToast(cannotTargetReason(state, { kind: 'card', uid }, selected) ?? ''))}
                 onContextMenu={e => unpickTarget(e, { kind: 'card', uid }) || cardMenu(e, uid)}
                 {...hoverProps(uid)}
-                {...(mine ? dragSource(uid, 'board', ready) : dropTarget(d => isAttackDrag(d), att => attack({ kind: 'card', uid }, att)))}
-                onDragEnter={() => drag && isAttackDrag(drag) && validAim() && setAimed(uid)}
-                onDragLeave={() => setAimed(a => (a === uid ? null : a))}
+                {...(mine ? dragSource(uid, 'board', ready) : dropTarget(d => isAttackDrag(d), att => attack({ kind: 'card', uid }, att), () => aimed !== uid && validAim() && setAimed(uid)))}
+                onDragLeave={e => !e.currentTarget.contains(e.relatedTarget as Node | null) && setAimed(a => (a === uid ? null : a))}
                 onPointerEnter={() => selected && myTurn && validAim() && setAimed(uid)}
                 onPointerLeave={() => setAimed(a => (a === uid ? null : a))}
               >

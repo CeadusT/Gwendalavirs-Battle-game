@@ -49,7 +49,8 @@ export const other = (p: PlayerIndex): PlayerIndex => (p === 0 ? 1 : 0);
 export const defOf = (state: GameState, uid: string): CardDef => state.defs[state.cards[uid].defId];
 /** Catégorie d'une carte : une arme (Equipement Héroïque) est toujours un Objet. */
 /** Catégorie d'une carte. Un Jeton de sous-type Objet (le jeton Dague) est un Objet. */
-export const categoryOf = (def: CardDef): Category => (isWeapon(def) || (/jeton/i.test(def.type) && /objet/i.test(def.subtype)) ? 'object' : typeCategory(def.type));
+/** Catégorie d'une carte. Un Jeton Objet ou Dague (le jeton Dague, sans PV) est un Objet : il ne combat pas et ne subit pas de blessures. */
+export const categoryOf = (def: CardDef): Category => (isWeapon(def) || (/jeton/i.test(def.type) && /objet|dague/i.test(def.subtype)) ? 'object' : typeCategory(def.type));
 const hasStats = (def: CardDef) => def.attack > 0 || def.health > 0;
 
 export function hasKeyword(state: GameState, uid: string, keyword: string): boolean {
