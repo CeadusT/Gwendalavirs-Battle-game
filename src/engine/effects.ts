@@ -473,7 +473,7 @@ export function putIntoPlay(state: GameState, uid: string) {
   const eternalSubtype = /[ée]ternel/i.test(def.subtype);
   if (categoryOf(def) === 'drawing') {
     // Ewilan the chosen one (Spire 5) : un Dessin Éternel va dans la Réalité (reste en jeu).
-    const chosen = eternalSubtype && spire >= 5 && /chosen one/i.test(heroDefOf(state, card.owner)?.name ?? '');
+    const chosen = eternalSubtype && spire >= 5 && isChosenOne(heroDefOf(state, card.owner));
     const eternal = keywords.includes('Éternel') || chosen;
     if (eternal && boardUsed(state, card.owner) < RULES.boardSlots) {
       enterBoard(state, card, keywords, true, /arrive (épuisée?|engagée?)/i.test(activeText(def, spire).text));
@@ -537,6 +537,8 @@ hooks.onEvent = (state, e) => {
   }
   // « À ma mort » / « lorsque je suis défaussé » : la carte n'est plus sur le terrain.
   if ((e.type === 'died' || e.type === 'discarded') && e.defId) push(e.uid ?? null, e.defId, e.player);
+  // « Si je suis remontée en main » (Ellana Caldin) : la carte est dans la main.
+  if (e.type === 'bounced' && e.uid && state.cards[e.uid]) push(e.uid, state.cards[e.uid].defId, e.player);
 };
 
 hooks.spireLock = (state, player) =>
@@ -577,11 +579,14 @@ export function abilitiesOf(state: GameState, uid: string): AbilityInfo[] {
   return list;
 }
 
+/** Ewilan (« the chosen one ») : reconnue par son id (son nom change dans le deckbuilder). */
+export const isChosenOne = (def: CardDef | null | undefined) => !!def && (def.id === 'custom-1796845887910' || /chosen one/i.test(def.name));
+
 /** Ewilan the chosen one : « engagez vos Dessins Éternels en payant leur coût pour activer leur effet ». */
 export const REPLAY_ETERNAL = 100;
 export function canReplayEternal(state: GameState, uid: string): boolean {
   const card = state.cards[uid];
-  return !!card && card.zone === 'board' && card.eternal && categoryOf(defOf(state, uid)) === 'drawing' && /chosen one/i.test(heroDefOf(state, card.owner)?.name ?? '');
+  return !!card && card.zone === 'board' && card.eternal && categoryOf(defOf(state, uid)) === 'drawing' && isChosenOne(heroDefOf(state, card.owner));
 }
 export function replayEternalReason(state: GameState, uid: string): string | null {
   const card = state.cards[uid];

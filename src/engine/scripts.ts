@@ -33,6 +33,8 @@ export interface CardScript {
   play?: (c: Ctx) => void;
   ultimate?: (c: Ctx) => void;
   power?: { cost: number; label: string; tap?: boolean; run: (c: Ctx) => void };
+  /** Ses attaques ne sont pas ripostées (Ellana Caldin). */
+  noRiposte?: boolean;
   /** Légendaire qui s'attache au Héros au lieu d'aller sur le terrain (Sabre d'Edwin). */
   attachToHero?: boolean;
   /** L'adversaire ne peut pas bouger dans les Spires tant que cette carte est en jeu. */
@@ -290,7 +292,7 @@ const S: Record<string, CardScript> = {
       const at2 = c.at(2);
       const uid = c.pickCard('retourne face visible une carte de ton Imagination.', { heroes: 'none', side: 'mine', kind: 'mana', test: u => c.s.cards[u].flipped });
       if (uid) { c.s.cards[uid].flipped = false; c.log(`${c.cardName(uid)} est de nouveau face visible.`); }
-      if (at2) { c.gain(3); c.draw(1); }
+      if (at2) c.gain(3);
     },
   },
   'custom-1793713012475': { play: c => { if (c.at(2)) c.hitChosen(2); } }, // Nuage Farceur
@@ -307,7 +309,7 @@ const S: Record<string, CardScript> = {
   'custom-1791735341359': {}, // Ours élastique (Arrive épuisé, Interception)
   'custom-1793452540470': { play: c => c.bounce(c.pickCard('renvoie un permanent que tu contrôles dans ta main.', MY_PERM)) }, // Clan d'ogres
   'custom-1793556793976': { power: { cost: 1, label: 'Créer un jeton Dague', run: c => createDagger(c) } }, // Ellana, Fille du Vent (Héros)
-  'custom-1793563568044': { play: c => { if (c.at(4)) c.tempAtk(c.pickCard('quel personnage adverse perd 1 ATK ?', ENEMY_CHAR), -1); } }, // Informatrice Furtive
+  'custom-1793563568044': { abilities: [{ label: 'Redresser une carte de ton Imagination', cost: tapSelf, quick: true, run: c => c.untap(c.pickCard('redresser quelle carte de ton Imagination ?', { heroes: 'none', side: 'mine', kind: 'mana', exhausted: true })) }] }, // Informatrice Furtive (Réaction)
   'custom-1793563603212': { // Pas de l'ombre
     play: c => {
       const even = c.even;
@@ -486,14 +488,16 @@ const S: Record<string, CardScript> = {
   },
   'tslich-avatar-token-v1': { locksEnemySpire: true }, // Ts'lich du Verrou : l'adversaire ne bouge plus dans les Spires
   'custom-1793994311154': { canAttackUntapped: (s, uid) => ownerSpire(s, uid) >= 3 && ownerSpire(s, uid) <= 5 }, // Ts'lich (Hautes Spires : attaque un redressé et l'engage)
-  'tslich-sphere-graphe-v1': { // Sphère graphe ts'lich
-    abilities: [{
-      label: 'Monter ou descendre d’une Spire (piocher avec 2 Sphères)', cost: tapSelf,
-      run: c => {
-        const others = c.board(c.me).filter(u => u !== c.uid && named(c.s, u, 'Sphère graphe ts'));
-        if (others.length) c.draw(1); else c.upOrDown();
-      },
-    }],
+  'tslich-sphere-graphe-v1': { // Sphère graphe ts'lich : une seule en jeu ; la 2e jouée part à la défausse et fait piocher
+    play: c => {
+      if (!c.uid || c.s.cards[c.uid]?.zone !== 'board') return;
+      if (c.board(c.me).some(u => u !== c.uid && named(c.s, u, 'Sphère graphe ts'))) {
+        c.move(c.uid, 'discard');
+        c.log('Tu contrôles déjà une Sphère graphe ts’lich : celle-ci part à la défausse et tu pioches.');
+        c.draw(1);
+      }
+    },
+    abilities: [{ label: 'Monter ou descendre d’une Spire', cost: tapSelf, run: c => c.upOrDown() }],
   },
   'tslich-meneur-cohorte-v1': { // Meneur de cohorte
     triggers: {
@@ -740,11 +744,74 @@ const S: Record<string, CardScript> = {
       },
     },
   },
-  'custom-1796836514234': {}, // Maître Carboist (pas de texte)
+  'custom-1796836514234': {}, // Maître Carboist (+1 PV par effet « ➔ Spire N » activé : géré par le moteur)
   'custom-1796839006910': { play: c => { const at1 = c.at(1); c.draw(2); if (at1) c.untap(c.pickCard('redresser une carte de ton Imagination ?', { heroes: 'none', side: 'mine', kind: 'mana', exhausted: true }, true)); } }, // Classique drawspell
   'custom-1796845887910': {}, // Ewilan, the chosen one (effet géré par le moteur : Dessins Éternels gardés en jeu à la Spire 5)
   'custom-1796846979187': { play: c => { c.s.players[c.me].tripleEternal = true; c.log('L’effet de ton prochain Dessin Éternel sera triplé.'); } }, // Doppelganger
   'custom-1796847712097': { play: c => { c.heroAtk(1); c.s.players[c.me].heroNoRiposteTurn = c.s.turn; c.s.players[c.me].heroIgnoreInterceptTurn = c.s.turn; c.log('Ce tour, les attaques de ton Héros ne sont pas ripostées et ignorent Interception.'); } }, // Dague Ellana
+
+  /* ---------------- Nouvelles cartes (bibliothèque du 10 décembre) ---------------- */
+  'custom-1796922037296': {}, // Professeur d'Al-Jeit (sans texte)
+  'custom-1796923377663': {}, // Fermière amicale (sans texte)
+  'custom-1796923914039': {}, // Mr et Mme Duciel (sans texte)
+  'custom-1796925689794': {}, // Sultan et Gengis (sans texte)
+  'custom-1796929446769': {}, // Ewilan Gil' Sayan (texte provisoire : sans effet)
+  'custom-1796922185271': { // Pince des Mers : Basses Spires, en attaquant, ATK et PV s'inversent jusqu'à la fin du tour
+    triggers: {
+      attacked: {
+        when: (s, x) => self(x) && s.players[x.owner].spire <= 2,
+        run: c => {
+          if (!c.uid || !c.s.cards[c.uid]) return;
+          const atk = attackOf(c.s, c.uid);
+          const hp = healthOf(c.s, c.uid) + c.s.cards[c.uid].damage;
+          c.s.cards[c.uid].mods.push({ atk: hp - atk, hp: atk - hp, until: c.s.turn });
+          c.log(`Pince des Mers inverse son ATK et ses PV (${hp}/${atk}) jusqu’à la fin du tour.`);
+        },
+      },
+    },
+  },
+  'custom-1796923209063': { abilities: [{ label: 'Dessins Foudre +1 ce tour (je ne me redresse pas)', cost: tapSelf, run: c => { c.s.players[c.me].foudreBonusTurn = c.s.turn; if (c.uid) c.s.cards[c.uid].skipUntap = true; c.log('Jusqu’à la fin du tour, tes Dessins Foudre infligent 1 blessure de plus.'); } }] }, // Duom Nil' Berg
+  'custom-1796925233699': { play: c => { if (c.odd && c.s.players[c.me].hand.length === 0) c.draw(1); } }, // Mathieu Boulanger
+  'custom-1796925962986': { // Saï Hil' Muran (Réaction)
+    abilities: [{
+      label: 'Redresser un autre personnage et lui donner Interception', cost: tapSelf, quick: true,
+      run: c => {
+        const uid = c.pickCard('quel autre personnage redresser (il gagne Interception) ?', { ...MY_CHAR, test: u => u !== c.uid });
+        if (!uid) return;
+        c.untap(uid);
+        if (!c.s.cards[uid].keywords.includes('Interception')) c.s.cards[uid].keywords.push('Interception');
+        c.log(`${c.cardName(uid)} gagne Interception.`);
+      },
+    }],
+  },
+  'custom-1796926273169': { // Edwin Til' Illan : en attaquant, un Frontalier (+1/+1 en Spire 3)
+    triggers: { attacked: { when: (_s, x) => self(x), run: c => { const [t] = c.token('Frontalier'); if (t && c.s.players[c.me].spire === 3) c.marker(t); } } },
+  },
+  'custom-1796926822466': { // Ellana Caldin
+    noRiposte: true,
+    abilities: [{
+      label: 'Retourner en main (elle est attaquée)', quick: true,
+      condition: (s, uid) => (s.pending?.kind === 'respond' && s.pending.attack?.target.kind === 'card' && s.pending.attack.target.uid === uid ? null : 'Seulement quand elle est la cible d’une attaque.'),
+      run: c => {
+        const pend = c.s.pending;
+        if (pend?.kind === 'respond' && pend.attack) pend.cancelled = true;
+        if (c.uid) c.bounce(c.uid);
+        c.log('Ellana Caldin esquive : elle remonte en main et l’attaque est annulée.');
+      },
+    }],
+    triggers: {
+      bounced: {
+        when: (_s, x) => self(x),
+        run: c => {
+          for (let n = 0; n < 2; n++) {
+            const d = pickDagger(c, `sacrifier une Dague (${n + 1}/2) ? (facultatif)`, true);
+            if (!d) break;
+            sacrificeDagger(c, d);
+          }
+        },
+      },
+    },
+  },
 
   /* ---------------- Neutre (Gris) ---------------- */
   'custom-1792498092051': { abilities: [{ label: 'Sacrifier : monter ou descendre', cost: sacrificeSelf, run: c => c.upOrDown() }] }, // Fragment (Spire)

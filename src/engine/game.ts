@@ -7,7 +7,7 @@
 import type { Action, ActionResult, Attacker, CardDef, DeckList, GameState, PlayerIndex, PlayerState, Target } from './types';
 import { HERO_ATTACKER } from './types';
 import { HERO_TYPE, RULES } from './rules';
-import { activeText, cardKeywords, isLegendDef } from './keywords';
+import { activeText, cardKeywords, isLegendDef, plainText } from './keywords';
 import { shuffle } from './rng';
 import {
   attackOf, categoryOf, changeSpire, checkDeaths, clampSpire, costOf, dealDamage, defOf, drawCards, emit, enterBoard, hasKeyword, healHero,
@@ -91,12 +91,11 @@ export function cannotTargetReason(state: GameState, target: Target, attacker?: 
 export const canRespond = (state: GameState, player: PlayerIndex) => quickPlayable(state, player).length > 0;
 
 /** Réponse possible à une capacité : une carte rapide jouable, ou une capacité rapide prête (Gommeur). */
+/** Réponse possible (la fenêtre de réponse doit déjà être posée dans state.pending) : une carte Réaction jouable,
+    ou une capacité Réaction utilisable maintenant (Informatrice, Saï, Ellana Caldin ciblée…). */
 export const canRespondToAbility = (state: GameState, player: PlayerIndex) =>
-  canRespond(state, player) || state.players[player].board.some(uid => {
-    const card = state.cards[uid];
-    const abilities = scriptOf(defOf(state, uid))?.abilities ?? [];
-    return abilities.some(a => a.quick && !(a.cost?.tap && card.exhausted) && !(isAlly(state, uid) && card.enteredOnTurn === state.turn && !hasKeyword(state, uid, 'Fonceur')));
-  });
+  canRespond(state, player) || state.players[player].board.some(uid =>
+    (scriptOf(defOf(state, uid))?.abilities ?? []).some((a, i) => a.quick && !abilityReason(state, uid, i)));
 
 /** Note une carte jouée (historique et mise en avant à l'écran). */
 const record = recordPlayed;
@@ -109,6 +108,7 @@ export const interceptorsOf = (state: GameState, player: PlayerIndex) =>
 export function canRiposte(state: GameState, defender: string, attacker: Attacker): boolean {
   if (!isAlly(state, defender) || attackOf(state, defender) <= 0) return false;
   if (attacker === HERO_ATTACKER) return !heroHasReach(state, state.active);
+  if (state.cards[attacker] && scriptOf(defOf(state, attacker))?.noRiposte) return false; // Ellana Caldin
   return !hasKeyword(state, attacker, 'Portée');
 }
 
@@ -274,6 +274,10 @@ function applyRaw(previous: GameState, action: Action): ActionResult {
         if (player.tiersTurn !== state.turn) { player.tiersTurn = state.turn; player.tiersCount = 0; }
         player.tiersCount += 1;
       }
+      // Maître Carboist : un effet « ➔ Spire N » (à numéro) qui s'active → +1 PV par Carboist.
+      if ([...plainText(def.text).matchAll(/➔\s*Spires?\s+(\d)/gi)].some(m => Number(m[1]) === player.spire)) {
+        for (const u of player.board) if (state.cards[u] && /carboist/i.test(defOf(state, u).name)) healHero(state, card.owner, 1);
+      }
       const responding = state.pending?.kind === 'respond' && card.owner === state.pending.defender;
       log(state, card.owner, 'play', `${player.name} joue ${def.name}${cost ? ` (${cost} volonté)` : ''}, à la Spire ${player.spire}${responding ? ', en réponse' : ''}.`);
       record(state, card.owner, card.defId, 'card');
@@ -305,7 +309,7 @@ function applyRaw(previous: GameState, action: Action): ActionResult {
       }
       // Le défenseur peut d'abord répondre avec une Réaction (Blindage, Figé…).
       state.pending = { kind: 'respond', defender: enemy, attack: { attacker: action.attacker, target: action.target } };
-      if (canRespond(state, enemy)) {
+      if (canRespondToAbility(state, enemy)) {
         log(state, me, 'attack', `${attackerName(state, action.attacker)} attaque… ${state.players[enemy].name} peut répondre.`);
         return { state };
       }
