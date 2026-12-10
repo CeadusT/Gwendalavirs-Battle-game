@@ -13,6 +13,7 @@ import {
   attackOf, categoryOf, changeSpire, checkDeaths, clampSpire, costOf, dealDamage, defOf, drawCards, emit, enterBoard, hasKeyword, healHero,
   heroAttackOf, heroHasReach, isAlly, isSummoningSick, log, manaAvailable, moveTo, newCardInstance, other, payMana, resetCard, spireLockedFor, endGame,
   destroyCard, weaponsOf, createToken, recordPlayed, boardUsed,
+  hooks,
 } from './core';
 import { REPLAY_ETERNAL, abilityReason, answer, canReplayEternal, drive, extraPlayReason, heroPowerOf, pushEffect, putIntoPlay, quickNow, quickPlayable, replayEternalReason, scriptOf } from './effects';
 
@@ -580,14 +581,38 @@ function continueAttack(state: GameState, attacker: Attacker, target: Target) {
   resolveAttack(state, attacker, target);
 }
 
-/** Combat : blessures à la cible, puis réplique d'une carte attaquée (avec son ATK). */
+/** Attaque déclarée : les effets « Lorsque j'attaque » se résolvent d'abord, puis le combat. */
 function resolveAttack(state: GameState, attacker: Attacker, target: Target) {
+  const me = state.active;
+  if (attacker !== HERO_ATTACKER && state.cards[attacker]) {
+    scriptOf(defOf(state, attacker))?.onAttackNow?.(state, attacker);
+    const before = state.queue.length;
+    emit(state, { type: 'attacked', player: me, uid: attacker, defId: state.cards[attacker].defId });
+    if (state.queue.length > before) {
+      state.queue.push({ kind: 'combat', player: me, uid: null, defId: null, spire: state.players[me].spire, data: { attacker, target } });
+      return;
+    }
+  }
+  fight(state, attacker, target);
+}
+
+hooks.combat = (state, data) => {
+  const attacker = data.attacker as Attacker;
+  const target = data.target as Target;
+  const me = state.active;
+  // L'attaquant a quitté le terrain (ou la cible) pendant les effets « Lorsque j'attaque » : pas de combat.
+  if (attacker !== HERO_ATTACKER && state.cards[attacker]?.zone !== 'board') return log(state, me, 'attack', 'L’attaquant n’est plus en jeu : le combat n’a pas lieu.');
+  if (target.kind === 'card' && state.cards[target.uid]?.zone !== 'board') return log(state, me, 'attack', 'La cible n’est plus en jeu : le combat n’a pas lieu.');
+  fight(state, attacker, target);
+};
+
+/** Combat : blessures à la cible, puis réplique d'une carte attaquée (avec son ATK). */
+function fight(state: GameState, attacker: Attacker, target: Target) {
   const me = state.active;
   const byHero = attacker === HERO_ATTACKER;
   const name = attackerName(state, attacker);
   const power = byHero ? heroAttackOf(state, me) : attackOf(state, attacker);
   const source = byHero ? null : attacker;
-  if (!byHero && state.cards[attacker]) emit(state, { type: 'attacked', player: me, uid: attacker, defId: state.cards[attacker].defId });
   if (target.kind === 'hero') {
     dealDamage(state, target, power, { by: me, source, combat: true, reason: `${name} attaque le Héros de ${state.players[target.player].name}` });
   } else {

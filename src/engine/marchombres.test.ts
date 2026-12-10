@@ -376,3 +376,27 @@ describe('retours du 10 décembre', () => {
     expect(s.cards[mineWeak].zone).toBe('board');
   });
 });
+
+describe('Lorsque j’attaque : l’effet passe avant le combat', () => {
+  it('Pince des Mers (Basses Spires) : ATK et PV inversés avant les blessures', () => {
+    let s = game([ellana, ellana]);
+    s.players[0].spire = 1;
+    const pince = createToken(s, 0, byId('custom-1796922185271'))!;
+    s.cards[pince].enteredOnTurn = 0;
+    s = passWhile(act(s, { type: 'ATTACK', attacker: pince, target: { kind: 'hero', player: 1 } }));
+    // Carte 2/4 : elle frappe avec 4 et n'a plus que 2 PV jusqu'à la fin du tour.
+    expect(s.players[1].heroHealth).toBe(s.players[1].heroMaxHealth - 4);
+    expect(attackOf(s, pince)).toBe(4);
+  });
+
+  it('Edwin Til’ Illan : le Frontalier est créé avant le combat', () => {
+    let s = game([ellana, ellana]);
+    const edwin = createToken(s, 0, byId('custom-1796926273169'))!;
+    s.cards[edwin].enteredOnTurn = 0;
+    const target = enemyChar(s, 1, 9, 0);
+    s.cards[target].exhausted = true;
+    s = passWhile(act(s, { type: 'ATTACK', attacker: edwin, target: { kind: 'card', uid: target } }));
+    expect(s.players[0].board.some(u => defOf(s, u).name === 'Frontalier')).toBe(true);
+    expect(s.cards[target].damage).toBe(attackOf(s, edwin));
+  });
+});

@@ -7,7 +7,7 @@
 import type { GameState, PlayerIndex } from './types';
 import type { Ctx, TargetFilter } from './effects';
 import type { GameEvent } from './core';
-import { attackOf, categoryOf, createToken, hasKeyword, manaAvailable, payMana, recordPlayed, defOf, faceDownLegends, healthOf, heroAttackOf, heroDefOf, isAlly, other, untilMyNextTurn } from './core';
+import { attackOf, categoryOf, createToken, log, hasKeyword, manaAvailable, payMana, recordPlayed, defOf, faceDownLegends, healthOf, heroAttackOf, heroDefOf, isAlly, other, untilMyNextTurn } from './core';
 import { isLegendDef, plainText } from './keywords';
 import { RULES } from './rules';
 import { setCardById, setCardByName, tokenDef } from './tokens';
@@ -35,6 +35,8 @@ export interface CardScript {
   power?: { cost: number; label: string; tap?: boolean; run: (c: Ctx) => void };
   /** Ses attaques ne sont pas ripostées (Ellana Caldin). */
   noRiposte?: boolean;
+  /** « Lorsque j'attaque » appliqué tout de suite, AVANT les blessures du combat (Pince des Mers). */
+  onAttackNow?: (state: GameState, uid: string) => void;
   /** Légendaire qui s'attache au Héros au lieu d'aller sur le terrain (Sabre d'Edwin). */
   attachToHero?: boolean;
   /** L'adversaire ne peut pas bouger dans les Spires tant que cette carte est en jeu. */
@@ -756,18 +758,14 @@ const S: Record<string, CardScript> = {
   'custom-1796923914039': {}, // Mr et Mme Duciel (sans texte)
   'custom-1796925689794': {}, // Sultan et Gengis (sans texte)
   'custom-1796929446769': {}, // Ewilan Gil' Sayan (texte provisoire : sans effet)
-  'custom-1796922185271': { // Pince des Mers : Basses Spires, en attaquant, ATK et PV s'inversent jusqu'à la fin du tour
-    triggers: {
-      attacked: {
-        when: (s, x) => self(x) && s.players[x.owner].spire <= 2,
-        run: c => {
-          if (!c.uid || !c.s.cards[c.uid]) return;
-          const atk = attackOf(c.s, c.uid);
-          const hp = healthOf(c.s, c.uid) + c.s.cards[c.uid].damage;
-          c.s.cards[c.uid].mods.push({ atk: hp - atk, hp: atk - hp, until: c.s.turn });
-          c.log(`Pince des Mers inverse son ATK et ses PV (${hp}/${atk}) jusqu’à la fin du tour.`);
-        },
-      },
+  'custom-1796922185271': { // Pince des Mers : Basses Spires, lorsqu'elle attaque, ATK et PV s'inversent jusqu'à la fin du tour (avant le combat)
+    onAttackNow: (s, uid) => {
+      const card = s.cards[uid];
+      if (!card || s.players[card.owner].spire > 2) return;
+      const atk = attackOf(s, uid);
+      const hp = healthOf(s, uid) + card.damage;
+      card.mods.push({ atk: hp - atk, hp: atk - hp, until: s.turn });
+      log(s, card.owner, 'info', `Pince des Mers inverse son ATK et ses PV (${hp}/${atk}) jusqu’à la fin du tour.`);
     },
   },
   'custom-1796923209063': { abilities: [{ label: 'Dessins Foudre +1 ce tour (je ne me redresse pas)', cost: tapSelf, run: c => { c.s.players[c.me].foudreBonusTurn = c.s.turn; if (c.uid) c.s.cards[c.uid].skipUntap = true; c.log('Jusqu’à la fin du tour, tes Dessins Foudre infligent 1 blessure de plus.'); } }] }, // Duom Nil' Berg

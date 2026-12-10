@@ -37,6 +37,8 @@ export const hooks = {
   daggersFree: (_s: GameState, _p: PlayerIndex): boolean => false,
   /** Verrou de Spire venant d'une carte en jeu (Ts'lich du Verrou). */
   spireLock: (_s: GameState, _p: PlayerIndex): boolean => false,
+  /** Combat mis en attente derrière les effets « Lorsque j'attaque ». */
+  combat: (_s: GameState, _data: Record<string, unknown>): void => undefined,
 };
 
 export function emit(state: GameState, event: GameEvent) {

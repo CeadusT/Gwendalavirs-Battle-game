@@ -159,7 +159,7 @@ export interface PlayedEntry { n: number; player: PlayerIndex; defId: string; tu
 
 /** Effet à résoudre (carte jouée, capacité, déclencheur, pouvoir, Ultime). */
 export interface EffectRef {
-  kind: 'play' | 'ability' | 'trigger' | 'power' | 'ultimate';
+  kind: 'play' | 'ability' | 'trigger' | 'power' | 'ultimate' | 'combat';
   player: PlayerIndex;
   /** Carte source (uid) et sa définition (gardée même si la carte a quitté le jeu). */
   uid: string | null;

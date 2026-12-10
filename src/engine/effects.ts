@@ -397,6 +397,7 @@ function runRef(state: GameState, ref: EffectRef, answers: Answer[]): { state: G
     else if (ref.kind === 'power') script?.power?.run(ctx);
     else if (ref.kind === 'ability') script?.abilities?.[ref.ability ?? 0]?.run(ctx);
     else if (ref.kind === 'trigger') script?.triggers?.[ref.event as GameEvent['type']]?.run(ctx);
+    else if (ref.kind === 'combat') hooks.combat(work, ref.data ?? {});
     return { state: work };
   } catch (e) {
     // Question : on renvoie l'état tel qu'il est à ce moment (jetons créés, cartes piochées…),
