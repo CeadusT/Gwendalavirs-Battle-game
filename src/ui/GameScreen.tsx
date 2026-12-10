@@ -86,6 +86,8 @@ export function GameScreen({ initial, hotseat: localHotseat, onRematch, onQuit, 
   const [bigCard, setBigCard] = useState<CardDef | null>(null);
   // Flèche d'attaque (coordonnées de la scène 1920 × 1080).
   const [aim, setAim] = useState<{ from: Point; to: Point } | null>(null);
+  // Cible survolée pendant une attaque (glisser ou clic) : mise en surbrillance.
+  const [aimed, setAimed] = useState<string | null>(null);
   const [hits, setHits] = useState<Hit[]>([]);
   const [shaking, setShaking] = useState<Set<string>>(new Set());
   const stageRef = useRef<HTMLDivElement>(null);
@@ -229,7 +231,7 @@ export function GameScreen({ initial, hotseat: localHotseat, onRematch, onQuit, 
   // Attaquant sélectionné au clic : la flèche part de lui.
   useEffect(() => {
     if (drag) return;
-    if (!selected) { setAim(null); return; }
+    if (!selected) { setAim(null); setAimed(null); return; }
     const el = stageRef.current?.querySelector(`[data-hit="${selected === HERO_ATTACKER ? `h${state.active}` : selected}"]`);
     if (el) { const from = centerOf(el); setAim({ from, to: from }); }
   }, [selected]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -364,7 +366,7 @@ export function GameScreen({ initial, hotseat: localHotseat, onRematch, onQuit, 
         setAim({ from: start, to: toStage(e.clientX, e.clientY) });
       }
     },
-    onDragEnd: () => { setDrag(null); setAim(null); },
+    onDragEnd: () => { setDrag(null); setAim(null); setAimed(null); },
   });
 
   const dropTarget = (accept: (d: { uid: string; from: DragFrom }) => boolean, onDrop: (uid: string) => void) => ({
@@ -381,6 +383,7 @@ export function GameScreen({ initial, hotseat: localHotseat, onRematch, onQuit, 
       const { uid } = drag;
       setDrag(null);
       setAim(null);
+      setAimed(null);
       onDrop(uid);
     },
   });
@@ -480,7 +483,11 @@ export function GameScreen({ initial, hotseat: localHotseat, onRematch, onQuit, 
           <div className="hero-name">{heroDef?.name ?? p.name}<br /><small style={{ fontSize: 13, opacity: .8 }}>{p.name}</small></div>
           <div
             data-hit={`h${player}`}
-            className={`portrait${shaking.has(`h${player}`) ? ' is-hit' : ''}${p.heroExhausted ? ' is-tapped' : ''}${selected === HERO_ATTACKER && mine ? ' is-selected' : ''}${heroTargetable ? ' is-target' : ''}${askTargets.has(`h${player}`) ? ' is-choice' : ''}`}
+            onDragEnter={() => drag && isAttackDrag(drag) && enemyOfActive && setAimed(`h${player}`)}
+            onDragLeave={() => setAimed(a => (a === `h${player}` ? null : a))}
+            onPointerEnter={() => heroTargetable && setAimed(`h${player}`)}
+            onPointerLeave={() => setAimed(a => (a === `h${player}` ? null : a))}
+            className={`portrait${aimed === `h${player}` ? ' is-aimed' : ''}${shaking.has(`h${player}`) ? ' is-hit' : ''}${p.heroExhausted ? ' is-tapped' : ''}${selected === HERO_ATTACKER && mine ? ' is-selected' : ''}${heroTargetable ? ' is-target' : ''}${askTargets.has(`h${player}`) ? ' is-choice' : ''}`}
             style={heroStyle}
             onClick={() => (askTargets.has(`h${player}`) ? pickTarget({ kind: 'hero', player }) : mine ? select(HERO_ATTACKER) : heroTargetable && attack({ kind: 'hero', player }))}
             onContextMenu={e => unpickTarget(e, { kind: 'hero', player }) || heroMenu(e, player)}
@@ -538,13 +545,19 @@ export function GameScreen({ initial, hotseat: localHotseat, onRematch, onQuit, 
             const cls = [
               'slot', card.exhausted && 'is-tapped', mine && isSummoningSick(state, uid) && !card.exhausted && 'is-sick',
               selected === uid && 'is-selected', attackable && 'is-attackable', ready && selected !== uid && 'is-ready', askTargets.has(uid) && 'is-choice', shaking.has(uid) && 'is-hit',
+              aimed === uid && 'is-aimed',
             ].filter(Boolean).join(' ');
+            const validAim = () => !mine && !cannotTargetReason(state, { kind: 'card', uid });
             return (
               <div key={uid} className={cls} data-hit={uid}
                 onClick={e => (askTargets.has(uid) ? pickTarget({ kind: 'card', uid }) : mine ? select(uid, e) : attackable ? attack({ kind: 'card', uid }) : selected && showToast(cannotTargetReason(state, { kind: 'card', uid }) ?? ''))}
                 onContextMenu={e => unpickTarget(e, { kind: 'card', uid }) || cardMenu(e, uid)}
                 {...hoverProps(uid)}
                 {...(mine ? dragSource(uid, 'board', ready) : dropTarget(d => isAttackDrag(d), att => attack({ kind: 'card', uid }, att)))}
+                onDragEnter={() => drag && isAttackDrag(drag) && validAim() && setAimed(uid)}
+                onDragLeave={() => setAimed(a => (a === uid ? null : a))}
+                onPointerEnter={() => selected && myTurn && validAim() && setAimed(uid)}
+                onPointerLeave={() => setAimed(a => (a === uid ? null : a))}
               >
                 <CardView def={defOf(state, uid)} size={BOARD_SIZE} stats={statsOf(uid)} />
                 {allocBadge(uid)}
@@ -770,10 +783,16 @@ export function GameScreen({ initial, hotseat: localHotseat, onRematch, onQuit, 
         <div className="overlay">
           <div className="dialog">
             <h2>{state.players[state.pending.defender].name} : intercepter ?</h2>
-            <p className="dialog-hint">
-              {state.pending.attacker === HERO_ATTACKER ? `Le Héros de ${state.players[state.active].name}` : defOf(state, state.pending.attacker).name} attaque ton Héros.
-              Une carte avec Interception peut s’engager pour prendre l’attaque (et répliquer).
-            </p>
+            <div className="intercept-attacker">
+              {state.pending.attacker === HERO_ATTACKER
+                ? heroDefOf(state, state.active) && <CardView def={heroDefOf(state, state.active)!} size={150} />
+                : <CardView def={defOf(state, state.pending.attacker)} size={150} stats={statsOf(state.pending.attacker)} />}
+              <div>
+                <b>{state.pending.attacker === HERO_ATTACKER ? `Le Héros de ${state.players[state.active].name}` : defOf(state, state.pending.attacker).name}</b> attaque ton Héros
+                {' '}avec <b>{state.pending.attacker === HERO_ATTACKER ? heroAttackOf(state, state.active) : attackOf(state, state.pending.attacker)} ATK</b>.
+                <br />Une de tes cartes avec Interception peut s’engager pour prendre l’attaque à la place (et répliquer avec son ATK) :
+              </div>
+            </div>
             <div className="dialog-cards">
               {interceptorsOf(state, state.pending.defender).map(uid => (
                 <button key={uid} className="link" style={{ border: 0, background: 'none', padding: 0, cursor: 'pointer' }} {...bigProps(defOf(state, uid))} onClick={() => dispatch({ type: 'INTERCEPT', uid })}>

@@ -184,6 +184,7 @@ const S: Record<string, CardScript> = {
     play: c => {
       const mine = c.s.players[c.me].spire;
       const theirs = c.s.players[c.opp].spire;
+      c.touchedSpire();
       if (c.even) c.spireTo(theirs);
       else if (c.odd) { c.spireTo(theirs); c.spireTo(mine, c.opp); }
     },
@@ -546,6 +547,8 @@ const S: Record<string, CardScript> = {
   },
   'custom-1791736171572': { // Asservissement
     play: c => {
+      // Comparer sa Spire à celle de l'adversaire, c'est interagir avec ses Spires (Héros Ts'lich).
+      c.touchedSpire();
       if (c.spire <= c.s.players[c.opp].spire) return c.log('Ta Spire n’est pas plus haute que celle de l’adversaire : pas d’effet.');
       const at4 = c.at(4);
       const uid = c.pickCard('quel personnage adverse engager ?', ENEMY_CHAR);
