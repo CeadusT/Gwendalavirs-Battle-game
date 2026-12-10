@@ -314,7 +314,8 @@ export function GameScreen({ initial, hotseat: localHotseat, onRematch, onQuit, 
   };
   /** Survol d'une carte dans une fenêtre : elle s'affiche en grand à côté. */
   const bigProps = (def: CardDef) => ({ onMouseEnter: () => setBigCard(def), onMouseLeave: () => setBigCard(null) });
-  const hoverProps = (uid: string) => ({ onMouseEnter: () => !drag && hoverCard(uid), onMouseLeave: () => setHover(null) });
+  // Pendant un choix de cible (ex. répartir les blessures d'Orage fulminant), les cibles ne s'agrandissent pas.
+  const hoverProps = (uid: string) => ({ onMouseEnter: () => !drag && !askTargets.has(uid) && hoverCard(uid), onMouseLeave: () => setHover(null) });
 
   const openMenu = (e: ReactMouseEvent, items: MenuItem[]) => {
     e.preventDefault();
@@ -513,7 +514,7 @@ export function GameScreen({ initial, hotseat: localHotseat, onRematch, onQuit, 
             style={heroStyle}
             onClick={() => (askTargets.has(`h${player}`) ? pickTarget({ kind: 'hero', player }) : mine ? select(HERO_ATTACKER) : heroTargetable && attack({ kind: 'hero', player }))}
             onContextMenu={e => unpickTarget(e, { kind: 'hero', player }) || heroMenu(e, player)}
-            onMouseEnter={() => heroDef && !drag && setHover({ def: heroDef, note: `PV ${p.heroHealth} / ${p.heroMaxHealth}${p.shields ? ` · ${p.shields} bouclier${p.shields > 1 ? 's' : ''}` : ''}` })}
+            onMouseEnter={() => heroDef && !drag && !askTargets.has(`h${player}`) && setHover({ def: heroDef, note: `PV ${p.heroHealth} / ${p.heroMaxHealth}${p.shields ? ` · ${p.shields} bouclier${p.shields > 1 ? 's' : ''}` : ''}` })}
             onMouseLeave={() => setHover(null)}
             {...(mine ? dragSource(HERO_ATTACKER, 'hero', heroCanAttack && canAct) : dropTarget(d => isAttackDrag(d) && enemyOfActive, uid => attack({ kind: 'hero', player }, uid), () => aimed !== `h${player}` && setAimed(`h${player}`)))}
           >
