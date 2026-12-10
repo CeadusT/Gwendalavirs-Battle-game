@@ -641,6 +641,9 @@ function startTurn(state: GameState, player: PlayerIndex) {
   if (p.turnsPlayed > 0) {
     changeSpire(state, player, 1, 'début du tour');
     drawCards(state, player, RULES.drawPerTurn);
+  } else {
+    const n = RULES.firstTurnDraw[player === state.firstPlayer ? 0 : 1];
+    if (n > 0) drawCards(state, player, n);
   }
   p.turnsPlayed += 1;
   log(state, player, 'turn', `Tour ${state.turn} — ${p.name} (Spire ${p.spire}).`);

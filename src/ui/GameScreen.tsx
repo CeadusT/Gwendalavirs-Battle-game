@@ -475,10 +475,13 @@ export function GameScreen({ initial, hotseat: localHotseat, onRematch, onQuit, 
         <div className="spire" style={{ top: POS.spire[pos] }}>
           <h5>{mine ? 'Ta Spire' : 'Spire adverse'}</h5>
           {Array.from({ length: RULES.spireMax - RULES.spireMin + 1 }, (_, i) => i + RULES.spireMin).map(i => (
-            <div key={i} className={`spire-step${i <= 2 ? ' is-low' : i < RULES.ultimateSpire ? ' is-high' : ''}${i < p.spire ? ' is-done' : ''}${i === p.spire ? ' is-now' : ''}${i === RULES.ultimateSpire ? ' is-ult' : ''}${p.lockedTier && p.lockedTier.until >= state.turn && p.lockedTier.level === i ? ' is-locked' : ''}`}
+            <div key={i} className={`spire-cell${i === p.spire ? ' is-now' : ''}`}>
+            {i === p.spire && <span className="spire-arrow" aria-label="Spire actuelle">▶</span>}
+            <div className={`spire-step${i <= 2 ? ' is-low' : i < RULES.ultimateSpire ? ' is-high' : ''}${i < p.spire ? ' is-done' : ''}${i === p.spire ? ' is-now' : ''}${i === RULES.ultimateSpire ? ' is-ult' : ''}${p.lockedTier && p.lockedTier.until >= state.turn && p.lockedTier.level === i ? ' is-locked' : ''}`}
               title={p.lockedTier && p.lockedTier.until >= state.turn && p.lockedTier.level === i ? 'Spire verrouillée : à ce niveau, les effets « ➔ Spire » de ce joueur ne marchent pas.' : undefined}>
               <b>{i === RULES.ultimateSpire ? `${i} ✦` : i}{p.lockedTier && p.lockedTier.until >= state.turn && p.lockedTier.level === i ? ' 🔒' : ''}</b>
               <small>{i <= 2 ? 'Basse' : i < RULES.ultimateSpire ? 'Haute' : 'Ultime'}</small>
+            </div>
             </div>
           ))}
         </div>

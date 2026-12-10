@@ -37,11 +37,11 @@ function give(s: GameState, player: PlayerIndex, name: string): [GameState, stri
 const endTurn = (s: GameState) => act(s, { type: 'END_TURN', discard: s.players[s.active].hand.slice(RULES.handLimit) });
 
 describe('début de partie', () => {
-  it('3 cartes et Spire 0 pour le premier, 5 cartes et Spire 1 pour le second', () => {
+  it('3 cartes chacun (mulligan à 3), Spire 0 pour le premier et 1 pour le second', () => {
     const s = createGame({ decks: [deckOf([]), deckOf([])], names: ['A', 'B'], seed: 1, firstPlayer: 0 });
     expect(s.phase).toBe('mulligan');
     expect(s.players[0].hand).toHaveLength(3);
-    expect(s.players[1].hand).toHaveLength(5);
+    expect(s.players[1].hand).toHaveLength(3);
     expect(s.players[0].spire).toBe(0);
     expect(s.players[1].spire).toBe(1);
   });
@@ -68,7 +68,7 @@ describe('début de partie', () => {
 });
 
 describe('tours', () => {
-  it('pas de pioche ni de montée de Spire au premier tour, puis +1 Spire et 2 cartes', () => {
+  it('premier tour : rien pour le premier joueur, 2 cartes pour le second ; puis +1 Spire et 2 cartes', () => {
     let s = start();
     expect(s.players[0].hand).toHaveLength(3);
     s = endTurn(s);

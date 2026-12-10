@@ -1349,3 +1349,13 @@ h2 {
   flex: 0 0 auto; padding: 2px 8px; border: 0; border-radius: 4px; background: #c0392b; color: #fff;
   font: inherit; font-size: 12px; cursor: pointer;
 }
+
+/* Flèche jaune devant la Spire actuelle */
+.spire-cell { position: relative; }
+.spire-arrow {
+  position: absolute; left: -26px; top: 50%; transform: translateY(-50%);
+  font-size: 20px; line-height: 1; color: #ffd84a;
+  text-shadow: 0 0 6px rgba(255,216,74,.9), 0 2px 3px #000;
+  animation: spireArrow 1.2s ease-in-out infinite;
+}
+@keyframes spireArrow { 0%, 100% { margin-left: 0; } 50% { margin-left: 5px; } }

@@ -6,7 +6,9 @@
 
 export const RULES = {
   /** Main de départ : [premier joueur, second joueur]. */
-  startingHand: [3, 5],
+  startingHand: [3, 3],
+  /** Cartes piochées au début de son PREMIER tour : [premier joueur, second joueur]. */
+  firstTurnDraw: [0, 2],
   /** Spire de départ : [premier joueur, second joueur]. */
   startingSpire: [0, 1],
   /** Cartes qu'on peut changer au mulligan. */
