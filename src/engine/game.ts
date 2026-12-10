@@ -307,6 +307,11 @@ function applyRaw(previous: GameState, action: Action): ActionResult {
       if (action.target.kind === 'card' && !state.cards[action.target.uid].exhausted) {
         state.cards[action.target.uid].exhausted = true;
         log(state, me, 'attack', `${defOf(state, action.target.uid).name} est engagé par l’attaque.`);
+        // Engager un permanent adverse : le Héros Ts'lich peut réagir.
+        const p = state.players[me];
+        if (p.engaged?.turn !== state.turn) p.engaged = { turn: state.turn, uids: [] };
+        if (!p.engaged.uids.includes(action.target.uid)) p.engaged.uids.push(action.target.uid);
+        emit(state, { type: 'engagedEnemy', player: enemy, byPlayer: me, uid: action.target.uid });
       }
       // Le défenseur peut d'abord répondre avec une Réaction (Blindage, Figé…).
       state.pending = { kind: 'respond', defender: enemy, attack: { attacker: action.attacker, target: action.target } };

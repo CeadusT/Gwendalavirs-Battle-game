@@ -400,3 +400,41 @@ describe('Lorsque j’attaque : l’effet passe avant le combat', () => {
     expect(s.cards[target].damage).toBe(attackOf(s, edwin));
   });
 });
+
+describe('Correctifs Ts’lich / Foudre', () => {
+  it('Meneur de cohorte gagne +1 ATK quand un Berserker Raï arrive avec Fonceur (Spire 4)', () => {
+    let s = game([tslich, tslich], [byId('tslich-eclaireur-rai-v1')]);
+    s.players[0].spire = 4;
+    const meneur = createToken(s, 0, byId('tslich-meneur-cohorte-v1'))!;
+    const before = attackOf(s, meneur);
+    [s] = play(s, 0, 'tslich-eclaireur-rai-v1');
+    expect(attackOf(s, meneur)).toBe(before + 1);
+  });
+
+  it('Héros Ts’lich : réagit quand le perso Ts’lich engage sa cible en attaquant', () => {
+    let s = game([tslich, tslich]);
+    s.players[0].spire = 4;
+    const t = createToken(s, 0, byId('custom-1793994311154'))!;
+    s.cards[t].enteredOnTurn = 0;
+    const foe = enemyChar(s, 1, 9, 0);
+    s = passWhile(act(s, { type: 'ATTACK', attacker: t, target: { kind: 'card', uid: foe } }));
+    expect(s.resolving?.ask.kind).toBe('confirm');
+    s = choose(s, true);
+    expect(s.players[0].board.some(u => /raï/i.test(defOf(s, u).name))).toBe(true);
+    expect(s.players[0].heroExhausted).toBe(true);
+  });
+
+  it('Arc électrique : le bonus de Sphère Graphe s’ajoute sur chaque personnage touché', () => {
+    let s = game([ellana, ellana], [byId('ewilan-arc-electrique-v1')]);
+    const sphere = createToken(s, 0, byId('MA-084'))!;
+    s.cards[sphere].enteredOnTurn = 0;
+    const a = enemyChar(s, 1, 9, 0);
+    const b = enemyChar(s, 1, 8, 0);
+    s = act(s, { type: 'ABILITY', uid: sphere, index: 0 });
+    s = passWhile(s);
+    [s] = play(s, 0, 'ewilan-arc-electrique-v1');
+    s = passWhile(s);
+    expect(s.cards[a].damage).toBe(2);
+    expect(s.cards[b].damage).toBe(2);
+  });
+});

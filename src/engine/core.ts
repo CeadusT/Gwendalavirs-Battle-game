@@ -260,6 +260,8 @@ export interface DamageOptions {
   source?: string | null;
   combat?: boolean;
   reason?: string;
+  /** Bonus « prochaine fois » déjà compté par l'effet (blessures à tous). */
+  noBonus?: boolean;
 }
 
 /** Inflige des blessures à une cible ; renvoie les blessures réellement infligées. */
@@ -267,7 +269,7 @@ export function dealDamage(state: GameState, target: Target, amount: number, opt
   if (state.phase === 'over') return 0;
   let value = Math.max(0, amount);
   // Bonus « la prochaine fois que vous devriez infliger des blessures ce tour-ci ».
-  if (opts.by !== undefined && value > 0) {
+  if (opts.by !== undefined && value > 0 && !opts.noBonus) {
     const p = state.players[opts.by];
     if (p.damageBonusTurn === state.turn && p.damageBonus > 0) {
       value += p.damageBonus;

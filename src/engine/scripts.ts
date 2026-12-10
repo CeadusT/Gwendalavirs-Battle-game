@@ -168,7 +168,10 @@ const S: Record<string, CardScript> = {
     play: c => {
       if (!c.at(4) || !c.uid || c.s.cards[c.uid]?.zone !== 'board') return;
       c.tempAtk(c.uid, 1);
-      if (!c.s.cards[c.uid].keywords.includes('Fonceur')) c.s.cards[c.uid].keywords.push('Fonceur');
+      if (c.s.cards[c.uid].keywords.includes('Fonceur')) return;
+      c.s.cards[c.uid].keywords.push('Fonceur');
+      // Il arrive avec Fonceur : les Meneurs de cohorte en jeu gagnent +1 ATK (leur déclencheur d'arrivée l'a raté).
+      for (const u of c.board(c.me)) if (u !== c.uid && c.s.cards[u]?.defId && defOf(c.s, u).id === 'tslich-meneur-cohorte-v1') c.tempAtk(u, 1);
     },
   },
   'tslich-pas-cote-tactique-v1': { play: c => { const at3 = c.at(3); c.s.players[c.me].nextCharBuff = { turn: c.s.turn, fonceur: true, atk: 0 }; c.log('Le prochain Personnage joué ce tour gagne Fonceur.'); if (at3) c.untap(c.pickCard('redresser une carte de ton Imagination ?', { heroes: 'none', side: 'mine', kind: 'mana', exhausted: true }, true)); } }, // Pas sur le côté

@@ -267,14 +267,23 @@ export class Ctx {
   /** Blessures à tous (sans ciblage : pas d'interception). */
   hitAll(amount: number, opts: { heroes?: boolean; allies?: boolean; permanents?: boolean; exhaustedOnly?: boolean } = {}) {
     this.offerResponse(this.opp, `${amount} blessure${amount > 1 ? 's' : ''} à tout le monde`);
-    if (opts.heroes) for (const p of [this.opp, this.me]) dealDamage(this.s, { kind: 'hero', player: p }, amount, { by: this.me, source: this.uid, reason: this.name });
+    // Bonus de Dessin Foudre (Duom, Adrénaline) et « prochaine fois que vous infligez des blessures »
+    // (Sphère Graphe, Catalyseur…) : une seule fois pour l'effet, mais sur chaque cible touchée.
+    if (this.fromDrawing && /foudre/i.test(this.def?.subtype ?? '') && this.s.players[this.me].foudreBonusTurn === this.s.turn) amount += 1;
+    const me = this.s.players[this.me];
+    if (me.damageBonusTurn === this.s.turn && me.damageBonus > 0) {
+      amount += me.damageBonus;
+      this.log(`Bonus de blessures : +${me.damageBonus} sur chaque cible.`);
+      me.damageBonus = 0;
+    }
+    if (opts.heroes) for (const p of [this.opp, this.me]) dealDamage(this.s, { kind: 'hero', player: p }, amount, { by: this.me, source: this.uid, reason: this.name, noBonus: true });
     for (const p of [this.opp, this.me]) {
       for (const uid of this.board(p)) {
         if (!this.s.cards[uid]) continue;
         if (!isAlly(this.s, uid)) continue;
         if (!opts.allies && !opts.permanents) continue;
         if (opts.exhaustedOnly && !this.s.cards[uid].exhausted) continue;
-        dealDamage(this.s, { kind: 'card', uid }, amount, { by: this.me, source: this.uid, reason: this.name });
+        dealDamage(this.s, { kind: 'card', uid }, amount, { by: this.me, source: this.uid, reason: this.name, noBonus: true });
       }
     }
     checkDeaths(this.s);
