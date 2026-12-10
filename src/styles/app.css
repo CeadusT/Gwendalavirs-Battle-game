@@ -1320,3 +1320,32 @@ h2 {
 .hero-stack-front { position: absolute; left: 0; top: 46px; z-index: 2; cursor: zoom-in; }
 .hero-stack .card { box-shadow: 0 6px 16px rgba(0,0,0,.55); }
 .hero-stack-back:hover, .hero-stack-front:hover { z-index: 3; }
+
+/* Choix du deck : liste maison, croix rouge au survol pour supprimer un deck importé. */
+.deckPicker { position: relative; }
+.deckPicker-current {
+  width: 100%; display: flex; justify-content: space-between; align-items: center; gap: 8px;
+  padding: 8px 10px; font: inherit; color: inherit; text-align: left; cursor: pointer;
+  background: rgba(255,255,255,.08); border: 1px solid rgba(232,212,156,.45); border-radius: 6px;
+}
+.deckPicker-current:hover { border-color: #e8d49c; }
+.deckPicker-arrow { opacity: .7; }
+.deckPicker-list {
+  position: absolute; z-index: 50; left: 0; right: 0; top: 100%; margin: 2px 0 0; padding: 4px 0;
+  list-style: none; max-height: 320px; overflow-y: auto;
+  background: #1f170e; border: 1px solid rgba(232,212,156,.45); border-radius: 6px; box-shadow: 0 10px 30px rgba(0,0,0,.6);
+}
+.deckPicker-item { display: flex; align-items: center; gap: 8px; padding: 7px 10px; cursor: pointer; color: #f1e8d4; }
+.deckPicker-item:hover { background: rgba(232,212,156,.14); }
+.deckPicker-item.is-current { font-weight: 700; color: #e8d49c; }
+.deckPicker-name { flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.deckPicker-delete {
+  flex: 0 0 auto; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 50%;
+  background: #c0392b; color: #fff; font-size: 12px; line-height: 22px; cursor: pointer; visibility: hidden;
+}
+.deckPicker-item:hover .deckPicker-delete { visibility: visible; }
+.deckPicker-delete:hover { background: #e74c3c; }
+.deckPicker-confirm {
+  flex: 0 0 auto; padding: 2px 8px; border: 0; border-radius: 4px; background: #c0392b; color: #fff;
+  font: inherit; font-size: 12px; cursor: pointer;
+}

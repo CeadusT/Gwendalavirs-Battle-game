@@ -26,3 +26,21 @@ export function saveImportedDecks(decks: DeckList[]): string | null {
     return 'Le deck est chargé pour cette session, mais trop volumineux pour être conservé (illustrations trop lourdes ?).';
   }
 }
+
+/* Choix du menu (noms des joueurs et decks choisis), gardé entre les parties et les lancements. */
+const CHOICE_KEY = 'gwb-game.menuChoice';
+
+export interface MenuChoice { names: [string, string]; decks: [string, string] }
+
+export function loadMenuChoice(): MenuChoice | null {
+  try {
+    const raw = JSON.parse(localStorage.getItem(CHOICE_KEY) ?? 'null') as MenuChoice | null;
+    return raw && Array.isArray(raw.names) && Array.isArray(raw.decks) ? raw : null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveMenuChoice(choice: MenuChoice) {
+  try { localStorage.setItem(CHOICE_KEY, JSON.stringify(choice)); } catch { /* rien */ }
+}

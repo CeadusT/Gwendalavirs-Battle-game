@@ -6,6 +6,8 @@ import {
   costOf, defOf, healthOf, heroAttackOf, heroDefOf, heroPowerOf, interceptorsOf, isSummoningSick, manaAvailable, manaTotal, manualNote, other,
 } from '../engine/game';
 import { RULES } from '../engine/rules';
+import { categoryOf } from '../engine/core';
+import { plainText } from '../engine/keywords';
 import { CardBack, CardView, type CardStats } from './CardView';
 import { ContextMenu, type MenuItem } from './ContextMenu';
 import { cardPalette } from './cardStyle';
@@ -65,6 +67,8 @@ export function GameScreen({ initial, hotseat: localHotseat, onRematch, onQuit, 
   const hotseat = online ? false : localHotseat;
   const [selected, setSelected] = useState<string | null>(null);
   const [hover, setHover] = useState<Hover>(null);
+  /** Carte de la main survolée : ses cibles de blessures s'affichent en surbrillance. */
+  const [handHover, setHandHover] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null);
   const [discardOf, setDiscardOf] = useState<PlayerIndex | null>(null);
@@ -502,7 +506,7 @@ export function GameScreen({ initial, hotseat: localHotseat, onRematch, onQuit, 
             onDragLeave={e => !e.currentTarget.contains(e.relatedTarget as Node | null) && setAimed(a => (a === `h${player}` ? null : a))}
             onPointerEnter={() => heroTargetable && setAimed(`h${player}`)}
             onPointerLeave={() => setAimed(a => (a === `h${player}` ? null : a))}
-            className={`portrait${aimed === `h${player}` ? ' is-aimed' : ''}${shaking.has(`h${player}`) ? ' is-hit' : ''}${p.heroExhausted ? ' is-tapped' : ''}${selected === HERO_ATTACKER && mine ? ' is-selected' : ''}${heroTargetable ? ' is-target' : ''}${askTargets.has(`h${player}`) ? ' is-choice' : ''}`}
+            className={`portrait${aimed === `h${player}` ? ' is-aimed' : ''}${shaking.has(`h${player}`) ? ' is-hit' : ''}${p.heroExhausted ? ' is-tapped' : ''}${selected === HERO_ATTACKER && mine ? ' is-selected' : ''}${heroTargetable || previewTargets.has(`h${player}`) ? ' is-target' : ''}${askTargets.has(`h${player}`) ? ' is-choice' : ''}`}
             style={heroStyle}
             onClick={() => (askTargets.has(`h${player}`) ? pickTarget({ kind: 'hero', player }) : mine ? select(HERO_ATTACKER) : heroTargetable && attack({ kind: 'hero', player }))}
             onContextMenu={e => unpickTarget(e, { kind: 'hero', player }) || heroMenu(e, player)}
@@ -560,7 +564,7 @@ export function GameScreen({ initial, hotseat: localHotseat, onRematch, onQuit, 
             const cls = [
               'slot', card.exhausted && 'is-tapped', mine && isSummoningSick(state, uid) && !card.exhausted && 'is-sick',
               selected === uid && 'is-selected', attackable && 'is-attackable', ready && selected !== uid && 'is-ready', askTargets.has(uid) && 'is-choice', shaking.has(uid) && 'is-hit',
-              aimed === uid && 'is-aimed',
+              aimed === uid && 'is-aimed', previewTargets.has(uid) && 'is-target',
             ].filter(Boolean).join(' ');
             const validAim = () => !mine && !cannotTargetReason(state, { kind: 'card', uid }, selected ?? drag?.uid ?? null);
             return (
@@ -605,6 +609,20 @@ export function GameScreen({ initial, hotseat: localHotseat, onRematch, onQuit, 
         : mustUltimate ? `Spire ${RULES.ultimateSpire} : tu dois jouer un Ultime (clic sur une de tes légendaires) avant de finir ton tour.`
         : selected ? 'Choisis une cible : le Héros adverse ou une carte engagée.'
           : null;
+  /** Cibles possibles des blessures de la carte de main survolée (Héros adverse + personnages adverses engagés). */
+  const previewTargets = new Set<string>();
+  if (handHover && state.cards[handHover]?.zone === 'hand') {
+    const text = plainText(defOf(state, handHover).text ?? '');
+    if (/inflig/i.test(text) && /blessure/i.test(text)) {
+      const foe = other(state.cards[handHover].owner);
+      const any = /redress[ée]e?s?\s+ou\s+non/i.test(text);
+      previewTargets.add(`h${foe}`);
+      for (const u of state.players[foe].board) {
+        const c = state.cards[u];
+        if (c && categoryOf(defOf(state, u)) === 'ally' && (any || c.exhausted)) previewTargets.add(u);
+      }
+    }
+  }
   const handCards = me.hand;
   const spacing = Math.min(112, 760 / Math.max(1, handCards.length));
   const oppHand = state.players[top].hand.length;
@@ -636,7 +654,7 @@ export function GameScreen({ initial, hotseat: localHotseat, onRematch, onQuit, 
                 style={{ left: 450 - HAND_SIZE / 2 + k * spacing, transform: `rotate(${k * 4}deg) translateY(${Math.abs(k) * 7}px)` }}
                 onClick={() => clickHand(uid)}
                 onContextMenu={e => !handHidden && cardMenu(e, uid)}
-                {...(handHidden ? {} : hoverProps(uid))}
+                {...(handHidden ? {} : { onMouseEnter: () => { if (!drag) { hoverCard(uid); setHandHover(uid); } }, onMouseLeave: () => { setHover(null); setHandHover(null); } })}
                 {...dragSource(uid, 'hand', !handHidden && !handDiscard && canAct && !cannotPlayReason(state, uid))}
               >
                 {handHidden ? <CardBack size={HAND_SIZE} /> : <CardView def={defOf(state, uid)} size={HAND_SIZE} />}

@@ -1,8 +1,8 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { DeckList } from '../engine/types';
 import { deckSize, parseDeckFile } from '../engine/cards';
 import { DEMO_DECKS } from '../data/demoDecks';
-import { loadImportedDecks, saveImportedDecks } from '../data/deckStore';
+import { loadImportedDecks, loadMenuChoice, saveImportedDecks, saveMenuChoice } from '../data/deckStore';
 import { CardView } from './CardView';
 import { importLibraryImages, imageCount, useImagesVersion } from '../data/images';
 
@@ -33,9 +33,22 @@ export function Menu({ initial, onStart, onOnline, onEditDeck }: Props) {
   const imagesInput = useRef<HTMLInputElement>(null);
   const [imported, setImported] = useState<DeckList[]>(loadImportedDecks);
   const decks = [...DEMO_DECKS, ...imported];
-  const indexOf = (deck?: DeckList) => Math.max(0, deck ? decks.findIndex(d => d.name === deck.name) : 0);
-  const [names, setNames] = useState<[string, string]>([initial?.players[0].name ?? 'Joueur 1', initial?.players[1].name ?? 'Joueur 2']);
-  const [choice, setChoice] = useState<[number, number]>([indexOf(initial?.players[0].deck), initial ? indexOf(initial.players[1].deck) : Math.min(1, decks.length - 1)]);
+  const stored = loadMenuChoice();
+  const indexOf = (name: string | undefined, fallback: number) => {
+    const i = name ? decks.findIndex(d => d.name === name) : -1;
+    return i >= 0 ? i : Math.min(fallback, decks.length - 1);
+  };
+  const [names, setNames] = useState<[string, string]>([initial?.players[0].name ?? stored?.names[0] ?? 'Joueur 1', initial?.players[1].name ?? stored?.names[1] ?? 'Joueur 2']);
+  const [choice, setChoice] = useState<[number, number]>([
+    indexOf(initial?.players[0].deck.name ?? stored?.decks[0], 0),
+    indexOf(initial?.players[1].deck.name ?? stored?.decks[1], 1),
+  ]);
+  // Le choix est mémorisé : il revient après une partie, une modification de deck ou un redémarrage.
+  useEffect(() => {
+    if (decks[choice[0]] && decks[choice[1]]) saveMenuChoice({ names, decks: [decks[choice[0]].name, decks[choice[1]].name] });
+  }, [names, choice, imported]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [openPicker, setOpenPicker] = useState<0 | 1 | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState<number | null>(null);
   const [hotseat, setHotseat] = useState(initial?.hotseat ?? true);
   const [message, setMessage] = useState<string | null>(null);
   const [code, setCode] = useState('');
@@ -121,12 +134,31 @@ export function Menu({ initial, onStart, onOnline, onEditDeck }: Props) {
                 <span>Nom du joueur {p + 1}</span>
                 <input value={names[p]} maxLength={24} onChange={e => setNames(n => (p === 0 ? [e.target.value, n[1]] : [n[0], e.target.value]))} />
               </label>
-              <label className="field">
+              <div className="field">
                 <span>Deck</span>
-                <select value={choice[p]} onChange={e => setChoice(c => (p === 0 ? [Number(e.target.value), c[1]] : [c[0], Number(e.target.value)]))}>
-                  {decks.map((d, i) => <option key={i} value={i}>{d.name}</option>)}
-                </select>
-              </label>
+                <div className="deckPicker" onMouseLeave={() => { setOpenPicker(null); setConfirmDelete(null); }}>
+                  <button type="button" className="deckPicker-current" onClick={() => setOpenPicker(o => (o === p ? null : p))}>
+                    <span>{deck.name}</span><span className="deckPicker-arrow">▾</span>
+                  </button>
+                  {openPicker === p && (
+                    <ul className="deckPicker-list">
+                      {decks.map((d, i) => (
+                        <li key={i} className={`deckPicker-item${i === choice[p] ? ' is-current' : ''}`}
+                          onClick={() => { setChoice(c => (p === 0 ? [i, c[1]] : [c[0], i])); setOpenPicker(null); setConfirmDelete(null); }}>
+                          <span className="deckPicker-name">{d.name}</span>
+                          {i >= DEMO_DECKS.length && (confirmDelete === i ? (
+                            <button type="button" className="deckPicker-confirm" title="Supprimer définitivement ce deck"
+                              onClick={e => { e.stopPropagation(); removeDeck(i); setConfirmDelete(null); }}>Supprimer ?</button>
+                          ) : (
+                            <button type="button" className="deckPicker-delete" title="Supprimer ce deck"
+                              onClick={e => { e.stopPropagation(); setConfirmDelete(i); }}>✕</button>
+                          ))}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              </div>
               <div className="menu-deck">
                 {deck.hero ? <CardView def={deck.hero} size={150} /> : <div className="menu-noHero">Pas de Héros<br />({20} PV par défaut)</div>}
                 <div className="menu-deckInfo">

@@ -1,4 +1,4 @@
-import { memo, type CSSProperties } from 'react';
+import { memo, useLayoutEffect, useRef, type CSSProperties } from 'react';
 import type { CardDef } from '../engine/types';
 import { cardImage, useImagesVersion } from '../data/images';
 import { COLORS, FAMILY_ICONS, PLACEHOLDER_HILLS, RARITY_COLORS, cardFamily, cardKind, cardPalette, cardReaction, nameSizeEm, sanitizeRichText } from './cardStyle';
@@ -42,6 +42,21 @@ export const CardView = memo(function CardView({ def, size, stats, className = '
   const element = COLORS[def.color] ?? COLORS.Gris;
   const attack = stats?.attack ?? def.attack;
   const health = stats?.health ?? def.health;
+  const textRef = useRef<HTMLDivElement>(null);
+  // Texte trop long : on réduit la police jusqu'à ce qu'il tienne en entier dans la carte.
+  useLayoutEffect(() => {
+    const el = textRef.current;
+    if (!el) return;
+    const fit = () => {
+      let f = 1;
+      el.style.fontSize = '';
+      while (el.scrollHeight > el.clientHeight + 1 && f > 0.5) { f -= 0.04; el.style.fontSize = `${f}em`; }
+    };
+    fit();
+    let alive = true;
+    document.fonts?.ready.then(() => alive && fit());
+    return () => { alive = false; };
+  }, [def.text, size, def.showAttack, def.showHealth]);
   const statCount = (def.showAttack ? 1 : 0) + (def.showHealth ? 1 : 0);
   const vars = {
     '--size': `${size}px`, '--el': pal.el, '--el-light': pal.light, '--el-tint': pal.tint,
@@ -86,7 +101,7 @@ export const CardView = memo(function CardView({ def, size, stats, className = '
               {def.subtype && <><span className="gw-sep">·</span><span className="gw-subtype">{def.subtype}</span></>}
               <span className="gw-rarity" style={{ background: RARITY_COLORS[def.rarity] ?? RARITY_COLORS.Commun }} title={`Rareté ${def.rarity}`} />
             </div>
-            <div className="gw-text" dangerouslySetInnerHTML={{ __html: sanitizeRichText(def.text) }} />
+            <div className="gw-text" ref={textRef} dangerouslySetInnerHTML={{ __html: sanitizeRichText(def.text) }} />
           </div>
           <div className="gw-foot">
             {statCount > 0 && (
