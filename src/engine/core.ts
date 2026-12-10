@@ -8,7 +8,7 @@
 import type { Attacker, CardDef, CardInstance, EffectRef, GameState, LogKind, PlayerIndex, Target, Zone, PlayedEntry } from './types';
 import { HERO_ATTACKER } from './types';
 import { RULES, typeCategory, type Category } from './rules';
-import { grantsHeroReach, isLegendDef, isWeapon } from './keywords';
+import { grantsHeroReach, isLegendDef, isWeapon, plainText } from './keywords';
 import { shuffle } from './rng';
 
 const ZONES = ['deck', 'hand', 'board', 'mana', 'discard', 'aside'] as const;
@@ -16,7 +16,8 @@ const ZONES = ['deck', 'hand', 'board', 'mana', 'discard', 'aside'] as const;
 /* ---------- Branchements des effets de cartes ---------- */
 
 export interface GameEvent {
-  type: 'spireChanged' | 'died' | 'dealtDamage' | 'attacked' | 'played' | 'entered' | 'discarded' | 'killed' | 'targetedMana' | 'touchedSpire' | 'prevented' | 'heroDamaged';
+  type: 'spireChanged' | 'died' | 'dealtDamage' | 'attacked' | 'played' | 'entered' | 'discarded' | 'killed' | 'targetedMana' | 'touchedSpire' | 'prevented' | 'heroDamaged'
+    | 'engagedEnemy' | 'bounced' | 'turnStart' | 'fought' | 'sacrificed';
   player: PlayerIndex;      // joueur concerné (qui change de Spire, propriétaire de la carte…)
   uid?: string;
   defId?: string;
@@ -32,6 +33,8 @@ export const hooks = {
   cost: (_s: GameState, uid: string): number => _s.defs[_s.cards[uid].defId].spire,
   /** Un événement s'est produit : ajoute les déclencheurs à la file. */
   onEvent: (_s: GameState, _e: GameEvent): void => undefined,
+  /** Jamais sans mes lames : les jetons Dague ne prennent pas d'emplacement. */
+  daggersFree: (_s: GameState, _p: PlayerIndex): boolean => false,
   /** Verrou de Spire venant d'une carte en jeu (Ts'lich du Verrou). */
   spireLock: (_s: GameState, _p: PlayerIndex): boolean => false,
 };
@@ -64,7 +67,7 @@ export function isAlly(state: GameState, uid: string): boolean {
 
 export function attackOf(state: GameState, uid: string): number {
   const card = state.cards[uid];
-  const mods = card.mods.reduce((n, m) => n + m.atk, 0);
+  const mods = card.mods.reduce((n, m) => n + (m.atk ?? 0), 0);
   const bonus = card.zone === 'board' ? hooks.staticBonus(state, uid).atk : 0;
   return Math.max(0, defOf(state, uid).attack + card.attackBonus + mods + bonus);
 }
@@ -72,7 +75,8 @@ export function attackOf(state: GameState, uid: string): number {
 export function healthOf(state: GameState, uid: string): number {
   const card = state.cards[uid];
   const bonus = card.zone === 'board' ? hooks.staticBonus(state, uid).hp : 0;
-  return defOf(state, uid).health + card.healthBonus + bonus - card.damage;
+  const mods = card.mods.reduce((n, m) => n + (m.hp ?? 0), 0);
+  return defOf(state, uid).health + card.healthBonus + bonus + mods - card.damage;
 }
 
 export const weaponsOf = (state: GameState, player: PlayerIndex) => state.players[player].board.filter(uid => isWeapon(defOf(state, uid)));
@@ -228,9 +232,20 @@ export function bounceCard(state: GameState, uid: string) {
   const card = state.cards[uid];
   if (!card || card.zone !== 'board') return;
   const name = defOf(state, uid).name;
+  // Mot-clé Dague : « si je devais être remontée en main, sacrifiez-moi à la place ».
+  if (/dague\s*\(/i.test(plainText(defOf(state, uid).text))) {
+    const defId = card.defId;
+    const owner = card.owner;
+    log(state, owner, 'play', `${name} devait remonter en main : elle est sacrifiée à la place.`);
+    destroyCard(state, uid, owner);
+    state.queue.push({ kind: 'trigger', player: owner, uid: null, defId, spire: state.players[owner].spire, event: 'sacrificed', data: { event: { type: 'sacrificed', player: owner } } });
+    return;
+  }
+  state.players[card.owner].bouncedToHandTurn = state.turn;
   moveTo(state, card, 'hand');
   if (state.cards[uid]) resetCard(state.cards[uid]);
   log(state, card.owner, 'play', `${name} retourne dans la main de son propriétaire.`);
+  emit(state, { type: 'bounced', player: card.owner, uid });
 }
 
 /* ---------- Blessures et soins ---------- */
@@ -264,18 +279,24 @@ export function dealDamage(state: GameState, target: Target, amount: number, opt
   }
   // Prévention du joueur visé (Mur d'eau, Blindage…).
   const op = state.players[owner];
+  // Alarme de Merwyn : ni le Héros ni ses personnages ne subissent de blessures.
+  if (value > 0 && (op.immuneUntil ?? 0) >= state.turn) {
+    log(state, owner, 'info', `Alarme de Merwyn : ${value} blessure${value > 1 ? 's' : ''} ignorée${value > 1 ? 's' : ''}.`);
+    value = 0;
+  }
   if (value > 0 && op.prevent > 0 && op.preventUntil >= state.turn) {
     // Héritage de Merwyn : 1 blessure de plus prévenue si elles viennent d'un Dessin.
     const fromDrawing = !!opts.source && !!state.cards[opts.source] && categoryOf(defOf(state, opts.source)) === 'drawing';
     const bonus = fromDrawing && op.preventDrawingBonus?.turn === state.turn ? op.preventDrawingBonus.amount : 0;
     const prevented = Math.min(op.prevent + bonus, value);
+    const all = prevented >= value;
     op.prevent = Math.max(0, op.prevent - Math.max(0, prevented - bonus));
     value -= prevented;
     // Une prévention couvre une seule instance de blessures : le reste disparaît
     // (sauf Forteresse imprenable, active jusqu'au prochain tour de son joueur).
     if (!op.fortress) op.prevent = 0;
     // Blocage précis : exactement 2 blessures prévenues → son effet de Spire impaire.
-    if (prevented === 2 && op.blocage && op.blocage.turn === state.turn) {
+    if (all && op.blocage && op.blocage.turn === state.turn) {
       state.queue.push({ kind: 'trigger', player: owner, uid: null, defId: op.blocage.defId, spire: op.spire, event: 'prevented', data: { event: { type: 'prevented', player: owner } } });
       op.blocage = null;
     }
@@ -287,12 +308,14 @@ export function dealDamage(state: GameState, target: Target, amount: number, opt
     op.shields -= absorbed;
     const rest = value - absorbed;
     op.heroHealth -= rest;
+    if ((op.minOneTurn ?? 0) === state.turn && op.heroHealth < 1) op.heroHealth = 1; // Aide des rêveurs
     if (rest > 0) emit(state, { type: 'heroDamaged', player: owner, amount: rest, uid: opts.source ?? undefined });
     const shieldNote = absorbed ? ` (${absorbed} absorbée${absorbed > 1 ? 's' : ''} par les boucliers)` : '';
     log(state, owner, 'damage', `${reason} : ${value} blessure${value > 1 ? 's' : ''} au Héros de ${op.name}${shieldNote}, reste ${op.heroHealth} PV.`);
     checkHeroes(state);
   } else {
     state.cards[target.uid].damage += value;
+    if ((op.minOneTurn ?? 0) === state.turn && healthOf(state, target.uid) < 1) state.cards[target.uid].damage -= 1 - healthOf(state, target.uid);
     log(state, owner, 'damage', `${reason} : ${value} blessure${value > 1 ? 's' : ''} à ${defOf(state, target.uid).name}.`);
   }
   if (value > 0 && opts.source) emit(state, { type: 'dealtDamage', player: opts.by ?? owner, uid: opts.source, amount: value, other: target.kind === 'card' ? target.uid : undefined });
@@ -391,9 +414,16 @@ export function gainTempMana(state: GameState, player: PlayerIndex, amount: numb
 /* ---------- Jetons ---------- */
 
 /** Crée un jeton (ou une copie) sur le terrain d'un joueur ; renvoie son uid, ou null si le terrain est plein. */
+/** Emplacements utilisés sur le terrain (les jetons Dague ne comptent pas avec Jamais sans mes lames). */
+export function boardUsed(state: GameState, player: PlayerIndex): number {
+  const free = hooks.daggersFree(state, player);
+  return state.players[player].board.filter(uid => !(free && state.cards[uid]?.token && /dague/i.test(defOf(state, uid).subtype))).length;
+}
+
 export function createToken(state: GameState, player: PlayerIndex, def: CardDef, keywords: string[] = []): string | null {
   const p = state.players[player];
-  if (p.board.length >= RULES.boardSlots) {
+  const freeDagger = /dague/i.test(def.subtype) && /jeton/i.test(def.type) && hooks.daggersFree(state, player);
+  if (!freeDagger && boardUsed(state, player) >= RULES.boardSlots) {
     log(state, player, 'info', `Terrain plein : ${def.name} n’est pas créé.`);
     return null;
   }

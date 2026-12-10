@@ -48,7 +48,7 @@ export interface CardInstance {
   eternal: boolean;       // Dessin Éternel resté en jeu
   flipped: boolean;       // carte de mana dont l'Ultime a été joué (face cachée)
   /** Bonus d'ATK temporaires : until = dernier tour où il s'applique. */
-  mods: { atk: number; until: number }[];
+  mods: { atk: number; hp?: number; until: number }[];
   counters: number;       // compteurs (ex. Flammèche)
   skipUntap: boolean;     // ne se redresse pas au début du prochain tour de son propriétaire
   token: boolean;         // jeton : disparaît quand il quitte le terrain
@@ -98,6 +98,18 @@ export interface PlayerState {
   preventDrawingBonus?: { turn: number; amount: number }; // Héritage de Merwyn : +1 prévenue si les blessures viennent d'un Dessin
   foudreBonusTurn?: number;  // Adrénaline : vos Dessins Foudre infligent +1 ce tour
   daggersAnyTurn?: number;   // Danse des Lames : vos Dagues peuvent viser les personnages redressés ce tour
+  flammecheBonusTurn?: number; // Brasier : vos Flammèche infligent +1 ce tour
+  noReactionTurn?: number;   // Sapience Dévorante : ce joueur ne peut pas jouer de Réaction ce tour
+  immuneUntil?: number;      // Alarme de Merwyn : le Héros et ses personnages ne subissent pas de blessures
+  minOneTurn?: number;       // Aide des rêveurs : le Héros et ses personnages ne descendent pas sous 1 PV ce tour
+  spireEffectTurn?: number;  // a changé de Spire par un effet de carte ce tour (Flux d'énergie)
+  drewByEffectTurn?: number; // a pioché par un effet de carte ce tour (Onde Apaisante)
+  attackedTurn?: number;     // a attaqué ce tour (Ascension incandescente)
+  bouncedToHandTurn?: number; // a récupéré une carte en main ce tour (Rien ne m'arrête)
+  engaged?: { turn: number; uids: string[] }; // personnages adverses engagés par ses effets ce tour (Griffe)
+  tempeteDefId?: string;     // Tempête Furieuse jouée : renvois en main en chaîne
+  tripleEternal?: boolean;   // Doppelganger : le prochain Dessin Éternel a son effet triplé
+  heroIgnoreInterceptTurn?: number; // Dague Ellana : les attaques du Héros ignorent Interception
   spire: number;           // 0 à 6, monte de 1 au début de chaque tour (sauf le premier)
   turnsPlayed: number;     // nombre de tours commencés
   mulliganDone: boolean;
@@ -137,6 +149,8 @@ export interface PendingRespond {
   uid?: string;
   /** La réponse vise une capacité (uid = la carte qui l'utilise). */
   ability?: boolean;
+  /** Figé : l'attaque est annulée. */
+  cancelled?: boolean;
 }
 
 /** Carte jouée (historique et mise en avant). */

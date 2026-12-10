@@ -12,7 +12,7 @@
 import type { Answer, Ask, CardDef, EffectRef, GameState, PlayerIndex, Target } from './types';
 import {
   attackOf, bounceCard, categoryOf, changeSpire, costOf, createToken, dealDamage, defOf, destroyCard, discardCard, drawCards, faceDownLegends,
-  gainTempMana, recordPlayed, hasKeyword, healHero, healthOf, heroDefOf, hooks, isAlly, log, manaAvailable, moveTo, other, payMana, setSpire, untilMyNextTurn, checkDeaths, enterBoard,
+  gainTempMana, recordPlayed, boardUsed, hasKeyword, healHero, healthOf, heroDefOf, hooks, isAlly, log, manaAvailable, moveTo, other, payMana, setSpire, untilMyNextTurn, checkDeaths, enterBoard,
   type GameEvent,
 } from './core';
 import { activeText, cardKeywords, isLegendDef, isQuick, plainText } from './keywords';
@@ -182,6 +182,8 @@ export class Ctx {
     if (!target || amount <= 0) return 0;
     // Adrénaline : vos Dessins Foudre infligent 1 blessure de plus ce tour.
     if (this.fromDrawing && /foudre/i.test(this.def?.subtype ?? '') && this.s.players[this.me].foudreBonusTurn === this.s.turn) amount += 1;
+    // Brasier : vos Flammèche infligent 1 blessure de plus ce tour.
+    if (/^flamm[èe]che/i.test(this.def?.name ?? '') && this.s.players[this.me].flammecheBonusTurn === this.s.turn) amount += 1;
     // Rapide : le joueur visé peut répondre à toute instance de blessures.
     const victim = target.kind === 'hero' ? target.player : this.s.cards[target.uid]?.owner;
     if (!noRespond && victim !== undefined) {
@@ -240,7 +242,7 @@ export class Ctx {
     for (let n = 0; n < 6; n++) {
       const cards = quickPlayable(this.s, defender);
       if (!cards.length) return;
-      const answer = this.ask({ player: defender, prompt: `${this.name} : ${what}. Répondre avec une carte rapide ?`, kind: 'cards', cards, min: 0, max: 1, optional: true });
+      const answer = this.ask({ player: defender, prompt: `${this.name} : ${what}. Répondre avec une carte Réaction ?`, kind: 'cards', cards, min: 0, max: 1, optional: true });
       const uid = Array.isArray(answer) ? answer[0] : undefined;
       if (!uid) return;
       this.playResponse(defender, uid);
@@ -279,7 +281,7 @@ export class Ctx {
   }
 
   /* --- Autres effets --- */
-  draw(n = 1, player: PlayerIndex = this.me) { drawCards(this.s, player, n); log(this.s, player, 'play', `${this.s.players[player].name} pioche ${n} carte${n > 1 ? 's' : ''}.`); }
+  draw(n = 1, player: PlayerIndex = this.me) { this.s.players[player].drewByEffectTurn = this.s.turn; drawCards(this.s, player, n); log(this.s, player, 'play', `${this.s.players[player].name} pioche ${n} carte${n > 1 ? 's' : ''}.`); }
   gain(n: number, player: PlayerIndex = this.me) { healHero(this.s, player, n); }
   healCard(uid: string, n: number) { const c = this.s.cards[uid]; c.damage = Math.max(0, c.damage - n); this.log(`${this.cardName(uid)} est soigné de ${n}.`); }
   prevent(n: number, until = this.s.turn, player: PlayerIndex = this.me) {
@@ -288,6 +290,12 @@ export class Ctx {
     p.prevent += n;
     p.preventUntil = Math.max(p.preventUntil, until);
     log(this.s, player, 'play', `${this.name} : ${p.prevent} blessure${p.prevent > 1 ? 's' : ''} à prévenir.`);
+  }
+  /** +n PV jusqu'à la fin du tour. */
+  tempHp(uid: string | null, n: number, until = this.s.turn) {
+    if (!uid || !this.s.cards[uid]) return;
+    this.s.cards[uid].mods.push({ atk: 0, hp: n, until });
+    this.log(`${this.cardName(uid)} gagne ${n} PV jusqu’à la fin du tour.`);
   }
   tempAtk(uid: string | null, n: number, until = this.s.turn) {
     if (!uid || !this.s.cards[uid]) return;
@@ -303,6 +311,13 @@ export class Ctx {
     if (skipUntap) c.skipUntap = true;
     this.log(`${this.cardName(uid)} est engagé${skipUntap ? ' et ne se redressera pas au prochain tour' : ''}.`);
     if (c.zone === 'mana' && c.owner !== this.me) this.targetedMana();
+    // Engager un permanent adverse (Héros Ts'lich, Griffe dans l'Imagination).
+    if (c.zone === 'board' && c.owner !== this.me) {
+      const p = this.s.players[this.me];
+      if (p.engaged?.turn !== this.s.turn) p.engaged = { turn: this.s.turn, uids: [] };
+      if (!p.engaged.uids.includes(uid)) p.engaged.uids.push(uid);
+      hooks.onEvent(this.s, { type: 'engagedEnemy', player: this.opp, byPlayer: this.me, uid });
+    }
   }
   untap(uid: string | null) { if (uid && this.s.cards[uid]) { this.s.cards[uid].exhausted = false; this.log(`${this.cardName(uid)} se redresse.`); } }
   destroy(uid: string | null) { if (uid) destroyCard(this.s, uid, this.me); }
@@ -318,8 +333,18 @@ export class Ctx {
     return out;
   }
   copyToken(def: CardDef) { return createToken(this.s, this.me, { ...def, id: `${def.id}-copie` }, cardKeywords(def, this.s.players[this.me].spire)); }
-  spireBy(delta: number, player: PlayerIndex = this.me) { if (player === this.opp) this.touchedSpire(); return changeSpire(this.s, player, delta, this.name); }
-  spireTo(value: number, player: PlayerIndex = this.me) { if (player === this.opp) this.touchedSpire(); return setSpire(this.s, player, value, this.name); }
+  spireBy(delta: number, player: PlayerIndex = this.me) {
+    if (player === this.opp) this.touchedSpire();
+    const moved = changeSpire(this.s, player, delta, this.name);
+    if (moved) this.s.players[player].spireEffectTurn = this.s.turn;
+    return moved;
+  }
+  spireTo(value: number, player: PlayerIndex = this.me) {
+    if (player === this.opp) this.touchedSpire();
+    const moved = setSpire(this.s, player, value, this.name);
+    if (moved) this.s.players[player].spireEffectTurn = this.s.turn;
+    return moved;
+  }
   /** Un effet touche à la Spire adverse (la fait bouger ou la verrouille) : Héros Ts'lich. */
   touchedSpire() { hooks.onEvent(this.s, { type: 'touchedSpire', player: this.opp, byPlayer: this.me }); }
   /** « Montez ou descendez d'une Spire » : le joueur choisit. */
@@ -331,11 +356,21 @@ export class Ctx {
   tempMana(n: number) { gainTempMana(this.s, this.me, n); }
   damageBonus(n: number) { const p = this.s.players[this.me]; p.damageBonus = (p.damageBonusTurn === this.s.turn ? p.damageBonus : 0) + n; p.damageBonusTurn = this.s.turn; this.log(`${this.name} : la prochaine source de blessures inflige +${n}.`); }
   faceDown(player: PlayerIndex = this.me) { return faceDownLegends(this.s, player); }
+  /** Remet en jeu une carte de la défausse (Nuage protecteur : « remettez-moi en jeu engagé »). */
+  returnToBoard(uid: string, exhausted = false) {
+    const card = this.s.cards[uid];
+    if (!card || card.zone !== 'discard') return;
+    if (boardUsed(this.s, card.owner) >= RULES.boardSlots) return this.log('Terrain plein : la carte ne revient pas.');
+    card.damage = 0;
+    enterBoard(this.s, card, cardKeywords(defOf(this.s, uid), this.s.players[card.owner].spire), false, exhausted);
+    this.log(`${this.cardName(uid)} revient en jeu${exhausted ? ', engagé' : ''}.`);
+  }
+
   /** La carte devient un Dessin Éternel (si elle est dans la défausse). */
   becomeEternal(exhausted = false) {
     const uid = this.uid;
     if (!uid || !this.s.cards[uid] || this.s.cards[uid].zone === 'board') return;
-    if (this.s.players[this.me].board.length >= RULES.boardSlots) return this.log('Terrain plein : la carte ne peut pas devenir Éternelle.');
+    if (boardUsed(this.s, this.me) >= RULES.boardSlots) return this.log('Terrain plein : la carte ne peut pas devenir Éternelle.');
     const card = this.s.cards[uid];
     enterBoard(this.s, card, cardKeywords(defOf(this.s, uid), this.spire), true, exhausted);
     if (!card.keywords.includes('Éternel')) card.keywords.push('Éternel');
@@ -435,9 +470,12 @@ export function putIntoPlay(state: GameState, uid: string) {
   const player = state.players[card.owner];
   const spire = player.spire;
   const keywords = cardKeywords(def, spire);
+  const eternalSubtype = /[ée]ternel/i.test(def.subtype);
   if (categoryOf(def) === 'drawing') {
-    const eternal = keywords.includes('Éternel');
-    if (eternal && player.board.length < RULES.boardSlots) {
+    // Ewilan the chosen one (Spire 5) : un Dessin Éternel va dans la Réalité (reste en jeu).
+    const chosen = eternalSubtype && spire >= 5 && /chosen one/i.test(heroDefOf(state, card.owner)?.name ?? '');
+    const eternal = keywords.includes('Éternel') || chosen;
+    if (eternal && boardUsed(state, card.owner) < RULES.boardSlots) {
       enterBoard(state, card, keywords, true, /arrive (épuisée?|engagée?)/i.test(activeText(def, spire).text));
       onBecameEternal(state, card.owner);
     } else moveTo(state, card, 'discard');
@@ -445,6 +483,13 @@ export function putIntoPlay(state: GameState, uid: string) {
     enterBoard(state, card, keywords, false, /Arrive (engagée?|épuisée?)/i.test(plainText(def.text)));
   }
   pushEffect(state, { kind: 'play', player: card.owner, uid, defId: card.defId, spire });
+  // Doppelganger : l'effet du prochain Dessin Éternel est triplé.
+  if (eternalSubtype && categoryOf(def) === 'drawing' && player.tripleEternal) {
+    player.tripleEternal = false;
+    pushEffect(state, { kind: 'play', player: card.owner, uid, defId: card.defId, spire });
+    pushEffect(state, { kind: 'play', player: card.owner, uid, defId: card.defId, spire });
+    log(state, card.owner, 'play', `Doppelganger : l’effet de ${def.name} est triplé.`);
+  }
 }
 
 function playCardFree(state: GameState, uid: string) {
@@ -452,7 +497,7 @@ function playCardFree(state: GameState, uid: string) {
   if (!card) return;
   const def = defOf(state, uid);
   const p = state.players[card.owner];
-  if (categoryOf(def) !== 'drawing' && p.board.length >= RULES.boardSlots) return log(state, card.owner, 'info', `Terrain plein : ${def.name} ne peut pas être joué.`);
+  if (categoryOf(def) !== 'drawing' && boardUsed(state, card.owner) >= RULES.boardSlots) return log(state, card.owner, 'info', `Terrain plein : ${def.name} ne peut pas être joué.`);
   log(state, card.owner, 'play', `${p.name} joue gratuitement ${def.name}.`);
   putIntoPlay(state, uid);
 }
@@ -485,6 +530,11 @@ hooks.onEvent = (state, e) => {
     for (const uid of p.board) if (state.cards[uid]) push(uid, state.cards[uid].defId, p.index);
     if (p.heroDefId) push(null, p.heroDefId, p.index);
   }
+  // Tempête Furieuse (jouée en Ultime) : une carte qui revient dans la main de son joueur fait renvoyer un permanent adverse.
+  if (e.type === 'bounced' && state.players[e.player].tempeteDefId) {
+    const defId = state.players[e.player].tempeteDefId!;
+    state.queue.push({ kind: 'trigger', player: e.player, uid: null, defId, spire: state.players[e.player].spire, event: 'bounced', data: { event: e } });
+  }
   // « À ma mort » / « lorsque je suis défaussé » : la carte n'est plus sur le terrain.
   if ((e.type === 'died' || e.type === 'discarded') && e.defId) push(e.uid ?? null, e.defId, e.player);
 };
@@ -496,8 +546,17 @@ hooks.staticBonus = (state, uid) => {
   const card = state.cards[uid];
   const fn = scriptOf(state.defs[card.defId])?.staticBonus;
   const r = fn ? fn(state, uid) : {};
-  return { atk: r.atk ?? 0, hp: r.hp ?? 0, keywords: r.keywords ?? [] };
+  let atk = r.atk ?? 0;
+  // Auras des autres cartes de son camp (Monolithe de cohorte Raï…).
+  for (const src of state.players[card.owner].board) {
+    if (src === uid || !state.cards[src]) continue;
+    const aura = scriptOf(defOf(state, src))?.aura;
+    if (aura) atk += aura(state, src, uid).atk ?? 0;
+  }
+  return { atk, hp: r.hp ?? 0, keywords: r.keywords ?? [] };
 };
+
+hooks.daggersFree = (state, player) => state.players[player].board.some(uid => state.cards[uid] && !!scriptOf(defOf(state, uid))?.daggersFree);
 
 hooks.cost = (state, uid) => {
   const def = state.defs[state.cards[uid].defId];
@@ -512,8 +571,25 @@ export interface AbilityInfo { index: number; label: string; reason: string | nu
 export function abilitiesOf(state: GameState, uid: string): AbilityInfo[] {
   const card = state.cards[uid];
   const script = scriptOf(defOf(state, uid));
-  return (script?.abilities ?? []).map((a, index) => ({ index, label: a.label, reason: abilityReason(state, uid, index) }))
+  const list = (script?.abilities ?? []).map((a, index) => ({ index, label: a.label, reason: abilityReason(state, uid, index) }))
     .filter(a => (script!.abilities![a.index].zone ?? 'board') === card.zone);
+  if (canReplayEternal(state, uid)) list.push({ index: REPLAY_ETERNAL, label: `Engager et payer ${costOf(state, uid)} : refaire son effet`, reason: replayEternalReason(state, uid) });
+  return list;
+}
+
+/** Ewilan the chosen one : « engagez vos Dessins Éternels en payant leur coût pour activer leur effet ». */
+export const REPLAY_ETERNAL = 100;
+export function canReplayEternal(state: GameState, uid: string): boolean {
+  const card = state.cards[uid];
+  return !!card && card.zone === 'board' && card.eternal && categoryOf(defOf(state, uid)) === 'drawing' && /chosen one/i.test(heroDefOf(state, card.owner)?.name ?? '');
+}
+export function replayEternalReason(state: GameState, uid: string): string | null {
+  const card = state.cards[uid];
+  if (state.resolving || state.pending) return 'Un effet est en cours.';
+  if (card.owner !== state.active) return "Ce n'est pas ton tour.";
+  if (card.exhausted) return 'Cette carte est déjà engagée.';
+  if (costOf(state, uid) > manaAvailable(state, card.owner)) return `Il faut ${costOf(state, uid)} volonté.`;
+  return null;
 }
 
 export function abilityReason(state: GameState, uid: string, index: number): string | null {
@@ -538,12 +614,20 @@ export function abilityReason(state: GameState, uid: string, index: number): str
 export const playCostOf = (state: GameState, uid: string) => costOf(state, uid);
 
 /** Cartes rapides que le joueur peut jouer maintenant (volonté, place sur le terrain, conditions). */
+/** Carte jouable en Réaction maintenant (mot-clé, ou condition de la carte : Ordre de l'empereur). */
+export function quickNow(state: GameState, uid: string): boolean {
+  const card = state.cards[uid];
+  if ((state.players[card.owner].noReactionTurn ?? 0) === state.turn) return false; // Sapience Dévorante
+  const def = defOf(state, uid);
+  return isQuick(def) || !!scriptOf(def)?.quickWhen?.(state, uid);
+}
+
 export function quickPlayable(state: GameState, player: PlayerIndex): string[] {
   const p = state.players[player];
   return p.hand.filter(uid => {
     const def = defOf(state, uid);
-    if (!isQuick(def) || costOf(state, uid) > manaAvailable(state, player)) return false;
-    if (categoryOf(def) !== 'drawing' && p.board.length >= RULES.boardSlots) return false;
+    if (!quickNow(state, uid) || costOf(state, uid) > manaAvailable(state, player)) return false;
+    if (categoryOf(def) !== 'drawing' && boardUsed(state, player) >= RULES.boardSlots) return false;
     return !scriptOf(def)?.canPlay?.(state, uid);
   });
 }

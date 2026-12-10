@@ -90,6 +90,8 @@ export function keywordsIn(text: string): Keyword[] {
     if (re.test(text.trim()) || re.test(`\n${text.trim()}`)) found.add(k);
   }
   // « Je deviens Éternel », « devient Éternel », « devenez Éternel »…
+  // « Interruption » = Interception.
+  if (/(?:^|\n|[-—–•.]\s*)\s*Interruption(?![\p{L}])/iu.test(text)) found.add('Interception');
   if (/deven(?:ez|ons)\s+[ÉE]ternel|devien(?:s|t|nent)\s+[ÉE]ternel/i.test(text)) found.add('Éternel');
   return KEYWORDS.filter(k => found.has(k));
 }
@@ -107,7 +109,8 @@ export const isWeapon = (def: CardDef) => /Equipement Héroïque|Équipement Hé
 export const grantsHeroReach = (def: CardDef) => isWeapon(def) && /Portée/.test(plainText(def.text));
 
 /** Carte rapide : jouable pendant le tour adverse (Instantané, Rapide ou Réaction). */
-export const isQuick = (def: CardDef) => def.reaction !== null && def.reaction !== undefined || /Instantan|\bRapide\b/i.test(plainText(def.text));
+/** Réaction (ex-« Rapide ») : jouable pendant le tour adverse, en réponse à une attaque, des blessures ou une capacité. */
+export const isQuick = (def: CardDef) => def.reaction !== null && def.reaction !== undefined || /^\s*(?:R[ée]action|Rapide|Instantan)/i.test(plainText(def.text));
 
 /** Légendaire : rareté Légendaire ou « légendaire » dans le Type (sauf Héros). Ce sont les cartes de mana. */
 export const isLegendDef = (def: CardDef) => def.type !== 'Héros' && (def.rarity === 'Légendaire' || /légendaire/i.test(def.type));

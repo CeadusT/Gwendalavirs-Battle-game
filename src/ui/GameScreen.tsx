@@ -322,7 +322,7 @@ export function GameScreen({ initial, hotseat: localHotseat, onRematch, onQuit, 
 
   const attack = (target: Target, attacker = selected) => {
     if (!attacker) return;
-    const reason = cannotAttackReason(state, attacker) ?? cannotTargetReason(state, target);
+    const reason = cannotAttackReason(state, attacker) ?? cannotTargetReason(state, target, attacker);
     if (reason) return showToast(reason);
     if (dispatch({ type: 'ATTACK', attacker, target })) setSelected(null);
   };
@@ -540,17 +540,17 @@ export function GameScreen({ initial, hotseat: localHotseat, onRematch, onQuit, 
           {slots.map((uid, i) => {
             if (!uid) return <div key={`empty${i}`} className="slot slot--empty" />;
             const card = state.cards[uid];
-            const attackable = !!selected && !mine && myTurn && !cannotTargetReason(state, { kind: 'card', uid });
+            const attackable = !!selected && !mine && myTurn && !cannotTargetReason(state, { kind: 'card', uid }, selected);
             const ready = mine && myTurn && canAct && !cannotAttackReason(state, uid);
             const cls = [
               'slot', card.exhausted && 'is-tapped', mine && isSummoningSick(state, uid) && !card.exhausted && 'is-sick',
               selected === uid && 'is-selected', attackable && 'is-attackable', ready && selected !== uid && 'is-ready', askTargets.has(uid) && 'is-choice', shaking.has(uid) && 'is-hit',
               aimed === uid && 'is-aimed',
             ].filter(Boolean).join(' ');
-            const validAim = () => !mine && !cannotTargetReason(state, { kind: 'card', uid });
+            const validAim = () => !mine && !cannotTargetReason(state, { kind: 'card', uid }, selected ?? drag?.uid ?? null);
             return (
               <div key={uid} className={cls} data-hit={uid}
-                onClick={e => (askTargets.has(uid) ? pickTarget({ kind: 'card', uid }) : mine ? select(uid, e) : attackable ? attack({ kind: 'card', uid }) : selected && showToast(cannotTargetReason(state, { kind: 'card', uid }) ?? ''))}
+                onClick={e => (askTargets.has(uid) ? pickTarget({ kind: 'card', uid }) : mine ? select(uid, e) : attackable ? attack({ kind: 'card', uid }) : selected && showToast(cannotTargetReason(state, { kind: 'card', uid }, selected) ?? ''))}
                 onContextMenu={e => unpickTarget(e, { kind: 'card', uid }) || cardMenu(e, uid)}
                 {...hoverProps(uid)}
                 {...(mine ? dragSource(uid, 'board', ready) : dropTarget(d => isAttackDrag(d), att => attack({ kind: 'card', uid }, att)))}
@@ -587,7 +587,7 @@ export function GameScreen({ initial, hotseat: localHotseat, onRematch, onQuit, 
   const excess = me.hand.length - RULES.handLimit;
   const hint = state.pending || ask ? null
     : handDiscard ? `Main pleine : choisis ${excess} carte${excess > 1 ? 's' : ''} à défausser, puis « Fin du tour ».`
-      : reactor ? 'Réaction : tu peux jouer une carte rapide avec ta volonté restante.'
+      : reactor ? 'Réaction : tu peux jouer une carte Réaction avec ta volonté restante.'
         : mustUltimate ? `Spire ${RULES.ultimateSpire} : tu dois jouer un Ultime (clic sur une de tes légendaires) avant de finir ton tour.`
         : selected ? 'Choisis une cible : le Héros adverse ou une carte engagée.'
           : null;
@@ -669,7 +669,7 @@ export function GameScreen({ initial, hotseat: localHotseat, onRematch, onQuit, 
               <div>
                 <div className="ask-who">Réponse · {state.players[viewer].name}</div>
                 <div className="ask-prompt">{what}</div>
-                <div className="ask-sub">Tu peux jouer une carte rapide de ta main (elles brillent){pend.ability ? ' ou utiliser une capacité rapide (clic sur la carte)' : ''}, puis « Passer ».</div>
+                <div className="ask-sub">Tu peux jouer une carte Réaction de ta main (elles brillent){pend.ability ? ' ou utiliser une capacité rapide (clic sur la carte)' : ''}, puis « Passer ».</div>
                 <div className="ask-buttons"><button className="btn btn-primary" onClick={() => dispatch({ type: 'PASS' })}>Passer</button></div>
               </div>
             </div>

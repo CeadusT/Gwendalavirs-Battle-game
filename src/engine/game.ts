@@ -7,14 +7,14 @@
 import type { Action, ActionResult, Attacker, CardDef, DeckList, GameState, PlayerIndex, PlayerState, Target } from './types';
 import { HERO_ATTACKER } from './types';
 import { HERO_TYPE, RULES } from './rules';
-import { activeText, cardKeywords, isLegendDef, isQuick } from './keywords';
+import { activeText, cardKeywords, isLegendDef } from './keywords';
 import { shuffle } from './rng';
 import {
   attackOf, categoryOf, changeSpire, checkDeaths, clampSpire, costOf, dealDamage, defOf, drawCards, emit, enterBoard, hasKeyword, healHero,
   heroAttackOf, heroHasReach, isAlly, isSummoningSick, log, manaAvailable, moveTo, newCardInstance, other, payMana, resetCard, spireLockedFor, endGame,
-  destroyCard, weaponsOf, createToken, recordPlayed,
+  destroyCard, weaponsOf, createToken, recordPlayed, boardUsed,
 } from './core';
-import { abilityReason, answer, drive, extraPlayReason, heroPowerOf, pushEffect, putIntoPlay, quickPlayable, scriptOf } from './effects';
+import { REPLAY_ETERNAL, abilityReason, answer, canReplayEternal, drive, extraPlayReason, heroPowerOf, pushEffect, putIntoPlay, quickNow, quickPlayable, replayEternalReason, scriptOf } from './effects';
 
 export {
   attackOf, categoryOf, defOf, faceDownLegends, hasKeyword, healthOf, heroAttackOf, heroDefOf, isAlly, isSummoningSick, manaAvailable, manaTotal, other,
@@ -35,14 +35,14 @@ export function cannotPlayReason(state: GameState, uid: string): string | null {
   const def = defOf(state, uid);
   if (state.resolving) return 'Un effet est en cours : réponds d’abord à la question.';
   // Fenêtre de réponse : seul le défenseur joue, et seulement des cartes rapides.
-  if (state.pending && !(state.pending.kind === 'respond' && card.owner === state.pending.defender && isQuick(def))) {
+  if (state.pending && !(state.pending.kind === 'respond' && card.owner === state.pending.defender && quickNow(state, uid))) {
     return state.pending.kind === 'respond' && card.owner === state.pending.defender ? 'Pendant une réponse, seules les cartes rapides se jouent.' : 'Attends la réponse de ton adversaire.';
   }
-  if (card.owner !== state.active && !isQuick(def)) return "Ce n'est pas ton tour (seules les cartes rapides se jouent pendant le tour adverse).";
+  if (card.owner !== state.active && !quickNow(state, uid)) return "Ce n'est pas ton tour (seules les cartes Réaction se jouent pendant le tour adverse).";
   const player = state.players[card.owner];
   const keywords = cardKeywords(def, player.spire);
   const permanent = categoryOf(def) !== 'drawing' || keywords.includes('Éternel');
-  if (categoryOf(def) !== 'drawing' && player.board.length >= RULES.boardSlots) return `Ton terrain est plein (${RULES.boardSlots} emplacements).`;
+  if (categoryOf(def) !== 'drawing' && boardUsed(state, card.owner) >= RULES.boardSlots) return `Ton terrain est plein (${RULES.boardSlots} emplacements).`;
   if (permanent && def.unique && player.board.some(u => state.cards[u].defId === card.defId)) return `${def.name} est unique : un exemplaire est déjà sur le terrain.`;
   // Spire 6 : l'Ultime d'abord (les cartes de la main attendent).
   if (card.owner === state.active && player.spire >= RULES.ultimateSpire && player.mana.some(u => !cannotUltimateReason(state, u))) {
@@ -74,13 +74,14 @@ export function cannotAttackReason(state: GameState, attacker: Attacker): string
 }
 
 /** Pourquoi cette cible ne peut pas être attaquée (null = elle peut). */
-export function cannotTargetReason(state: GameState, target: Target): string | null {
+export function cannotTargetReason(state: GameState, target: Target, attacker?: Attacker | null): string | null {
   const enemy = other(state.active);
   if (target.kind === 'hero') return target.player === enemy ? null : 'Tu ne peux attaquer que le Héros adverse.';
   const card = state.cards[target.uid];
   if (!card || card.zone !== 'board' || card.owner !== enemy) return 'Cible invalide.';
   if (!isAlly(state, target.uid)) return 'Seuls les Personnages peuvent être attaqués.';
-  if (!card.exhausted) return 'Cette carte est redressée : on ne peut attaquer que les cartes engagées.';
+  const untappedOk = !!attacker && attacker !== HERO_ATTACKER && !!state.cards[attacker] && !!scriptOf(defOf(state, attacker))?.canAttackUntapped?.(state, attacker);
+  if (!card.exhausted && !untappedOk) return 'Cette carte est redressée : on ne peut attaquer que les cartes engagées.';
   if (hasKeyword(state, target.uid, 'Inciblable')) return 'Inciblable : cette carte ne peut pas être attaquée.';
   if (state.players[enemy].untargetableUntil >= state.turn) return 'Fumigènes : ses permanents ne peuvent pas être ciblés.';
   return null;
@@ -290,18 +291,25 @@ function applyRaw(previous: GameState, action: Action): ActionResult {
     }
 
     case 'ATTACK': {
-      const reason = cannotAttackReason(state, action.attacker) ?? cannotTargetReason(state, action.target);
+      const reason = cannotAttackReason(state, action.attacker) ?? cannotTargetReason(state, action.target, action.attacker);
       if (reason) return fail(reason);
       const me = state.active;
       const enemy = other(me);
+      state.players[me].attackedTurn = state.turn;
       if (action.attacker === HERO_ATTACKER) state.players[me].heroExhausted = true;
       else state.cards[action.attacker].exhausted = true;
-      // Le défenseur peut d'abord répondre avec une carte rapide (Blindage, Mur d'eau…).
+      // Ts'lich (Hautes Spires) attaque un personnage redressé : il l'engage.
+      if (action.target.kind === 'card' && !state.cards[action.target.uid].exhausted) {
+        state.cards[action.target.uid].exhausted = true;
+        log(state, me, 'attack', `${defOf(state, action.target.uid).name} est engagé par l’attaque.`);
+      }
+      // Le défenseur peut d'abord répondre avec une Réaction (Blindage, Figé…).
+      state.pending = { kind: 'respond', defender: enemy, attack: { attacker: action.attacker, target: action.target } };
       if (canRespond(state, enemy)) {
-        state.pending = { kind: 'respond', defender: enemy, attack: { attacker: action.attacker, target: action.target } };
         log(state, me, 'attack', `${attackerName(state, action.attacker)} attaque… ${state.players[enemy].name} peut répondre.`);
         return { state };
       }
+      state.pending = null;
       continueAttack(state, action.attacker, action.target);
       return { state };
     }
@@ -315,7 +323,9 @@ function applyRaw(previous: GameState, action: Action): ActionResult {
         state.queue = state.queue.filter(r => !(r.kind === 'ability' && r.uid === pending.uid));
         log(state, pending.defender, 'info', 'La capacité est annulée.');
       }
-      if (pending.attack) {
+      if (pending.attack && pending.cancelled) {
+        log(state, pending.defender, 'attack', 'L’attaque est annulée.');
+      } else if (pending.attack) {
         const { attacker, target } = pending.attack;
         // L'attaquant a pu disparaître pendant la réponse.
         if (attacker !== HERO_ATTACKER && state.cards[attacker]?.zone !== 'board') return { state };
@@ -341,6 +351,18 @@ function applyRaw(previous: GameState, action: Action): ActionResult {
     }
 
     case 'ABILITY': {
+      // Ewilan the chosen one : engager un Dessin Éternel en payant son coût pour refaire son effet.
+      if (action.index === REPLAY_ETERNAL) {
+        if (!canReplayEternal(state, action.uid)) return fail('Ce Dessin ne peut pas être réactivé.');
+        const why = replayEternalReason(state, action.uid);
+        if (why) return fail(why);
+        const card = state.cards[action.uid];
+        payMana(state, card.owner, costOf(state, action.uid));
+        card.exhausted = true;
+        record(state, card.owner, card.defId, 'ability', 'effet réactivé');
+        pushEffect(state, { kind: 'play', player: card.owner, uid: action.uid, defId: card.defId, spire: state.players[card.owner].spire });
+        return { state };
+      }
       const reason = abilityReason(state, action.uid, action.index);
       if (reason) return fail(reason);
       const card = state.cards[action.uid];
@@ -511,7 +533,7 @@ function applyRaw(previous: GameState, action: Action): ActionResult {
       const labels = { deck: 'sur le deck', hand: 'en main', board: 'sur le terrain', discard: 'dans la défausse' } as const;
       const name = defOf(state, card.uid).name;
       if (action.to === 'board') {
-        if (state.players[card.owner].board.length >= RULES.boardSlots && card.zone !== 'board') return fail(`Le terrain est plein (${RULES.boardSlots} emplacements).`);
+        if (boardUsed(state, card.owner) >= RULES.boardSlots && card.zone !== 'board') return fail(`Le terrain est plein (${RULES.boardSlots} emplacements).`);
         const def = defOf(state, card.uid);
         enterBoard(state, card, cardKeywords(def, state.players[card.owner].spire), categoryOf(def) === 'drawing');
       } else {
@@ -541,7 +563,9 @@ function attackerName(state: GameState, attacker: Attacker) {
 function continueAttack(state: GameState, attacker: Attacker, target: Target) {
   const me = state.active;
   const enemy = other(me);
-  if (target.kind === 'hero' && interceptorsOf(state, enemy).length) {
+  // Dague Ellana : les attaques du Héros ignorent Interception ce tour.
+  const ignore = attacker === HERO_ATTACKER && state.players[me].heroIgnoreInterceptTurn === state.turn;
+  if (target.kind === 'hero' && !ignore && interceptorsOf(state, enemy).length) {
     state.pending = { kind: 'intercept', attacker, defender: enemy };
     log(state, me, 'attack', `${attackerName(state, attacker)} attaque le Héros de ${state.players[enemy].name}…`);
     return;
@@ -573,6 +597,10 @@ function resolveAttack(state: GameState, attacker: Attacker, target: Target) {
   // Une arme perd 1 point de durabilité à chaque attaque du Héros.
   if (byHero) for (const uid of weaponsOf(state, me)) if (attackOf(state, uid) > 0) state.cards[uid].damage += 1;
   checkDeaths(state, { attacker, player: me });
+  // Ceux qui survivent au combat (Coureur des toits).
+  for (const uid of [attacker, target.kind === 'card' ? target.uid : null]) {
+    if (uid && uid !== HERO_ATTACKER && state.cards[uid]?.zone === 'board') emit(state, { type: 'fought', player: state.cards[uid].owner, uid, defId: state.cards[uid].defId });
+  }
 }
 
 /** Fin du tour : bonus « jusqu'à la fin du tour » retirés, Vigueur et Maniel se redressent. */
@@ -609,6 +637,7 @@ function startTurn(state: GameState, player: PlayerIndex) {
   }
   p.turnsPlayed += 1;
   log(state, player, 'turn', `Tour ${state.turn} — ${p.name} (Spire ${p.spire}).`);
+  emit(state, { type: 'turnStart', player });
 }
 
 export const heroTarget = (player: PlayerIndex): Target => ({ kind: 'hero', player });
