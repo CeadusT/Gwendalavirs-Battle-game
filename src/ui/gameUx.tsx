@@ -116,7 +116,7 @@ export function LogPanel({ state, viewer, onHoverRefs, onClose }: { state: GameS
     <div className="journal" onClick={e => e.stopPropagation()}>
       <div className="journal-head">
         <b>Journal de partie</b>
-        <button className="journal-copy" onClick={copy} title="Copie le journal et l’état de la partie : colle-le à Claude pour signaler un bug">{copied ? 'Copié ✓' : '📋 Copier pour Claude'}</button>
+        <button className="journal-copy" onClick={copy} title="Copie le journal et l’état de la partie : colle-le pour signaler un bug">{copied ? 'Copié ✓' : '📋 Copier les logs'}</button>
         <button className="journal-x" onClick={onClose} aria-label="Fermer">×</button>
       </div>
       <div className="journal-filters">
