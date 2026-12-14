@@ -45,13 +45,14 @@ const tslich = byId('tslich-hero-verrou-v1');
 const DAGUE = 'custom-1793565190212';
 
 describe('Dagues', () => {
-  it('Apprentie sacrifie un jeton Dague : 2 blessures, sur un Héros ou un personnage épuisé', () => {
+  it('Apprentie (Finesse 1) sacrifie un jeton Dague : 2 blessures, sur un Héros ou un personnage épuisé', () => {
     let s = game([ellana, ellana]);
     const d = createToken(s, 0, byId(DAGUE))!;
     const up = enemyChar(s, 1, 5);
     const app = createToken(s, 0, byId('ELL-DAG-03'))!;
     s.cards[app].enteredOnTurn = 0;
     s = act(s, { type: 'ABILITY', uid: app, index: 0 });
+    s = choose(s, 1); // Finesse 1 : sacrifier
     s = choose(s, { kind: 'card', uid: d });
     const keys = (s.resolving?.ask.targets ?? []).map(t => (t.kind === 'card' ? t.uid : `h${t.player}`));
     expect(keys).not.toContain(up);
@@ -69,6 +70,7 @@ describe('Dagues', () => {
     const app = createToken(s, 0, byId('ELL-DAG-03'))!;
     s.cards[app].enteredOnTurn = 0;
     s = act(s, { type: 'ABILITY', uid: app, index: 0 });
+    s = choose(s, 1); // Finesse 1 : sacrifier
     s = choose(s, { kind: 'card', uid: d });
     s = choose(s, { kind: 'card', uid: victim });
     expect(s.players[0].board.filter(u => defOf(s, u).id === DAGUE)).toHaveLength(2);
@@ -92,14 +94,16 @@ describe('Dagues', () => {
     s = ultimate(s, 0, 'custom-1796681086878'); // sa copie arrive en jeu : 6 emplacements pris
     expect(s.players[0].board).toHaveLength(6);
     s.players[0].heroPowerTurn = 0;
-    s = act(s, { type: 'HERO_POWER', player: 0 }); // Ellana : 1 volonté → un jeton Dague
+    s = act(s, { type: 'HERO_POWER', player: 0 }); // Ellana : Finesse 1 → un jeton Dague
+    s = choose(s, 0);
     expect(s.players[0].board).toHaveLength(7);
   });
 
-  it('pouvoir d’Ellana : 1 volonté, un jeton Dague', () => {
+  it('pouvoir d’Ellana : 1 volonté, Finesse 1 → un jeton Dague', () => {
     let s = game([ellana, ellana]);
     const before = manaAvailable(s, 0);
     s = act(s, { type: 'HERO_POWER', player: 0 });
+    s = choose(s, 0);
     expect(s.players[0].board.map(u => defOf(s, u).id)).toEqual([DAGUE]);
     expect(manaAvailable(s, 0)).toBe(before - 1);
   });
@@ -130,17 +134,17 @@ describe('Réaction', () => {
     expect(s.players[1].heroHealth).toBe(s.players[1].heroMaxHealth);
   });
 
-  it('Figé annule une attaque adverse', () => {
+  it('Figé : le personnage ne se redresse pas ; Hautes Spires : pioche', () => {
     let s = game([ellana, ellana], [byId('custom-1793123596496')]);
-    const f = s.players[1].deck.find(u => defOf(s, u).id === 'custom-1793123596496')!;
-    s = act(s, { type: 'MOVE', uid: f, to: 'hand' });
-    const att = enemyChar(s, 0, 3, 3);
-    s.cards[att].enteredOnTurn = 0;
-    s = act(s, { type: 'ATTACK', attacker: att, target: { kind: 'hero', player: 1 } });
-    s = act(s, { type: 'PLAY_CARD', uid: f });
-    s = act(s, { type: 'PASS' });
-    expect(s.players[1].heroHealth).toBe(s.players[1].heroMaxHealth);
+    s.players[0].spire = 3;
+    const foe = enemyChar(s, 1, 3, 3);
+    const hand = s.players[0].hand.length;
+    [s] = play(s, 0, 'custom-1793123596496');
+    s = choose(s, { kind: 'card', uid: foe });
+    expect(s.cards[foe].skipUntap).toBe(true);
+    expect(s.players[0].hand.length).toBe(hand + 1);
   });
+
 
   it('Réaction à une instance de blessures d’un effet : Point faible → Sixième sens', () => {
     let s = game([ellana, ellana], [byId('ELL-DAG-05'), byId('custom-1793828642387')]);
@@ -192,7 +196,7 @@ describe('Spires et Ts’lich', () => {
     expect(s.players[1].spire).toBe(sp);
   });
 
-  it('Asservissement engage un personnage → Héros Ts’lich : Éclaireur Raï ; Griffe : il ne se redresse pas', () => {
+  it('Asservissement engage un personnage → Héros Ts’lich : Éclaireur Raï ; Griffe après un sacrifice : engage un personnage', () => {
     let s = game([tslich, ellana], [byId('custom-1791736171572'), byId('tslich-griffe-imagination-v1')]);
     s.players[0].spire = 3; s.players[1].spire = 1;
     const victim = enemyChar(s, 1, 4);
@@ -201,9 +205,13 @@ describe('Spires et Ts’lich', () => {
     expect(s.resolving?.ask.kind).toBe('confirm');
     s = choose(s, true);
     expect(s.players[0].board.some(u => /raï/i.test(defOf(s, u).name))).toBe(true);
+    // Griffe : seulement si on a sacrifié un permanent ce tour → engager un personnage adverse.
+    const other = enemyChar(s, 1, 4);
+    s.players[0].sacrificedTurn = s.turn;
     [s] = play(s, 0, 'tslich-griffe-imagination-v1');
     s = choose(s, 0);
-    expect(s.cards[victim].skipUntap).toBe(true);
+    s = choose(s, { kind: 'card', uid: other });
+    expect(s.cards[other].exhausted).toBe(true);
   });
 
   it('Ts’lich (Hautes Spires) attaque un personnage redressé et l’engage', () => {
@@ -330,7 +338,10 @@ describe('autres cartes', () => {
     s.players[0].spire = 5;
     let u: string;
     [s, u] = play(s, 0, 'MA-030'); // Pris dans les courants (Éternel)
+    if (s.resolving) s = choose(s, { kind: 'hero', player: 1 }); // Hautes Spires : 2 blessures
     expect(s.cards[u].zone).toBe('board');
+    expect(s.cards[u].exhausted).toBe(true); // placé épuisé dans la Réalité
+    s.cards[u].exhausted = false;
     expect(abilitiesOf(s, u).some(a => a.index === REPLAY_ETERNAL && !a.reason)).toBe(true);
   });
 

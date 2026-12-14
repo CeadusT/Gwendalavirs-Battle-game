@@ -6,8 +6,9 @@
 
 import type { GameState, PlayerIndex } from './types';
 import type { Ctx, TargetFilter } from './effects';
+import { scriptOf } from './effects';
 import type { GameEvent } from './core';
-import { attackOf, categoryOf, createToken, log, hasKeyword, manaAvailable, payMana, recordPlayed, defOf, faceDownLegends, healthOf, heroAttackOf, heroDefOf, isAlly, other, untilMyNextTurn } from './core';
+import { attackOf, categoryOf, createToken, log, hasKeyword, manaAvailable, payMana, recordPlayed, defOf, faceDownLegends, healthOf, heroAttackOf, heroDefOf, isAlly, untilMyNextTurn } from './core';
 import { isLegendDef, plainText } from './keywords';
 import { RULES } from './rules';
 import { setCardById, setCardByName, tokenDef } from './tokens';
@@ -35,6 +36,8 @@ export interface CardScript {
   power?: { cost: number; label: string; tap?: boolean; run: (c: Ctx) => void };
   /** Ses attaques ne sont pas ripostées (Ellana Caldin). */
   noRiposte?: boolean;
+  /** Ellana Caldin : ciblée par un Dessin adverse, peut remonter en main. */
+  dodgeWhenTargeted?: boolean;
   /** « Lorsque j'attaque » appliqué tout de suite, AVANT les blessures du combat (Pince des Mers). */
   onAttackNow?: (state: GameState, uid: string) => void;
   /** Légendaire qui s'attache au Héros au lieu d'aller sur le terrain (Sabre d'Edwin). */
@@ -79,13 +82,6 @@ const hasKw = (c: Ctx, uid: string, k: string) => hasKeyword(c.s, uid, k);
 const tapSelf: Ability['cost'] = { tap: true };
 
 /** Détruire un allié épuisé adverse ; au palier indiqué, n'importe quel allié adverse (épuisé d'abord). */
-const destroyExhausted = (tier: number) => (c: Ctx) => {
-  if (c.at(tier)) {
-    const uid = c.pickCard('quel allié adverse épuiser puis détruire ?', ENEMY_CHAR);
-    c.tap(uid);
-    c.destroy(uid);
-  } else c.destroy(c.pickCard('quel allié adverse épuisé détruire ?', { ...ENEMY_CHAR, exhausted: true }));
-};
 
 
 /* ---------- Dagues (Marchombres) ---------- */
@@ -97,6 +93,15 @@ const daggerCount = (s: GameState, p: PlayerIndex) => s.players[p].board.filter(
 /** « Créez un jeton Dague ». */
 function createDagger(c: Ctx) {
   createToken(c.s, c.me, setCardById('custom-1793565190212') ?? tokenDef('Dague'));
+}
+
+/** Finesse X : créer X jetons Dague, ou sacrifier X Dagues (autant qu'on en a, jusqu'à X), ou rien. */
+function finesse(c: Ctx, n: number) {
+  if (n <= 0) return;
+  const have = daggerCount(c.s, c.me);
+  const pick = c.option(`Finesse ${n} :`, [`Créer ${n} jeton${n > 1 ? 's' : ''} Dague`, `Sacrifier ${Math.min(n, have) || n} Dague${n > 1 ? 's' : ''}`, 'Ne rien faire'], [false, have === 0, false]);
+  if (pick === 0) for (let i = 0; i < n; i++) createDagger(c);
+  else if (pick === 1) for (let i = 0; i < n; i++) { const d = pickDagger(c, `quelle Dague sacrifier (${i + 1}/${n}) ?`); if (!d) break; sacrificeDagger(c, d); }
 }
 
 const pickDagger = (c: Ctx, prompt: string, optional = false) =>
@@ -202,7 +207,7 @@ const S: Record<string, CardScript> = {
       if (created.length <= 3) for (const u of c.allies(c.me)) c.tempAtk(u, 1);
     },
   },
-  'custom-1793401145416': { play: c => { const at0 = c.at(0); c.destroy(c.pickCard('détruis quel personnage ?', ANY_CHAR)); if (at0) c.destroy(c.pickCard('détruis un permanent en plus.', ANY_PERM)); } }, // Météore céleste
+  'custom-1793401145416': { play: c => { const at0 = c.at(0); const cheap = (u: string) => defOf(c.s, u).spire <= 1; const first = c.pickCard('détruis quel personnage (coût 1 ou moins) ?', { ...ANY_CHAR, test: cheap }); c.destroy(first); if (at0) c.destroy(c.pickCard('détruis un autre permanent (coût 1 ou moins).', { ...ANY_PERM, test: u => u !== first && cheap(u) })); } }, // Météore céleste
   'custom-1793555850425': { // Déluge de Flammes
     play: c => {
       c.hit(c.enemyHero, 4);
@@ -236,61 +241,53 @@ const S: Record<string, CardScript> = {
       c.draw(1);
     },
   },
-  'custom-1796292956551': { play: c => { const odd = c.odd; c.tempAtk(c.pickCard('quel personnage gagne +2 ATK ?', ANY_CHAR), 2); if (odd && c.faceDown()) c.tempAtk(c.pickCard(`quel personnage gagne +${c.faceDown()} ATK (légendaires face cachée) ?`, ANY_CHAR), c.faceDown()); } }, // Esprit combatif
-  'custom-1791733449502': { // Arkamentaï (Héros)
-    triggers: {
-      died: {
-        when: (s, x) => x.event.player === other(x.owner) && x.event.byPlayer === x.owner && s.players[x.owner].heroTriggerTurn !== s.turn && !s.players[x.owner].heroExhausted,
-        run: c => {
-          if (!c.confirm('un allié adverse est détruit : épuiser Arkamentaï pour donner +1 ATK à un allié ?')) return;
-          const p = c.s.players[c.me];
-          p.heroExhausted = true;
-          p.heroTriggerTurn = c.s.turn;
-          c.tempAtk(c.pickCard('quel allié gagne +1 ATK ?', MY_CHAR), 1);
-        },
-      },
-    },
-  },
+  'custom-1796292956551': { play: c => { const odd = c.odd; c.tempAtk(c.pickCard('quel personnage gagne +1 ATK ?', ANY_CHAR), 1); if (odd && c.faceDown()) c.tempAtk(c.pickCard(`quel personnage gagne +${c.faceDown()} ATK (légendaires face cachée) ?`, ANY_CHAR), c.faceDown()); } }, // Esprit combatif
+  'custom-1791733449502': { power: { cost: 1, label: 'Main vide : piocher (1 volonté)', run: c => { if (c.s.players[c.me].hand.length === 0) c.draw(1); else c.log('Ta main n’est pas vide : pas de pioche.'); } } }, // Arkamentaï (Héros)
 
   /* ---------------- Eau (Bleu) ---------------- */
   'MA-022': { play: c => c.hit(c.enemyHero, Math.max(0, 4 - c.spire)) }, // Courant rebelle
-  'MA-029': { play: c => { if (c.even) c.upOrDown(); else { c.spireTo(0, c.me); c.spireTo(0, c.opp); } } }, // Mer calme
-  'MA-030': { play: c => { if (c.low) c.hitChosen(2); } }, // Pris dans les courants
+  'MA-029': { play: c => { const at4 = c.at(4); c.spireBy(-1); if (at4) { c.spireBy(-2, c.me); c.spireBy(-2, c.opp); } } }, // Mer calme
+  'MA-030': { play: c => { if (c.high) c.hitChosen(2); } }, // Pris dans les courants (Hautes Spires)
   'MA-092': { // Maniel
     staticBonus: (s, uid) => (ownerSpire(s, uid) % 2 === 0 ? { atk: 1, hp: 1 } : {}),
     triggers: { killed: { when: (_s, x) => self(x) && x.event.amount === 1, run: c => { if (c.uid && c.s.cards[c.uid]) c.s.cards[c.uid].untapAtEnd = true; } } },
   },
   'MA-094': { abilities: [{ label: 'Gagner des PV (niveau de Spire)', cost: tapSelf, run: c => c.gain(c.s.players[c.me].spire) }] }, // Artis Valpierre
   'proto-ewilan-v1-courant': { play: c => c.prevent(2), cost: (s, uid) => Math.max(0, defOf(s, uid).spire - (ownerSpire(s, uid) === 3 ? 1 : 0)) }, // Mur d'eau
-  'custom-1791480317487': { power: { cost: 1, label: 'Piocher (1 volonté)', run: c => c.draw(1) } }, // Maître Duom
+  'custom-1791480317487': { // Maître Duom (Héros) : 6 cartes en main après la pioche → une Spire de plus
+    triggers: {
+      turnStart: {
+        when: (s, x) => x.event.player === x.owner && s.players[x.owner].turnsPlayed > 1 && s.players[x.owner].hand.length === 6,
+        run: c => { if (c.confirm('tu as 6 cartes en main : monter d’une Spire supplémentaire ?')) c.spireBy(1); },
+      },
+    },
+  },
   'custom-1791483154577': { abilities: [{ label: 'Sacrifier : +2 volonté au prochain Dessin Éternel', cost: sacrificeSelf, run: c => { c.s.players[c.me].chroniquesTurn = c.s.turn; c.log('Le prochain Dessin qui devient Éternel ce tour donne 2 volonté.'); } }] }, // Chroniques
   'custom-1793118825990': { play: c => { for (const u of c.board(c.opp)) c.tap(u, true); } }, // Nova Hivernale
   'custom-1793119559091': { // Nuage protecteur : Basses Spires, à ma mort, je reviens engagé
     triggers: { died: { when: (s, x) => self(x) && s.players[x.owner].spire <= 2, run: c => { if (c.uid && c.s.cards[c.uid]?.zone === 'discard') { c.returnToBoard(c.uid, true); } } } },
   },
-  'custom-1793123596496': { // Figé : annule une attaque adverse
-    canPlay: s => (s.pending?.kind === 'respond' && s.pending.attack ? null : 'Seulement en réaction à une attaque adverse.'),
+  'custom-1793123596496': { // Figé
     play: c => {
-      const pend = c.s.pending;
-      if (pend?.kind !== 'respond' || !pend.attack) return;
-      pend.cancelled = true;
-      c.log('L’attaque est annulée.');
-      const att = pend.attack.attacker;
-      if (c.at(3) && att !== 'hero' && c.s.cards[att]) { c.s.cards[att].skipUntap = true; c.log(`${c.cardName(att)} ne se redressera pas au début du tour de son propriétaire.`); }
+      const high = c.high;
+      const uid = c.pickCard('quel personnage ne se redressera pas au début du tour de son propriétaire ?', ANY_CHAR);
+      if (uid) { c.s.cards[uid].skipUntap = true; c.log(`${c.cardName(uid)} ne se redressera pas au début du tour de son propriétaire.`); }
+      if (high) c.draw(1);
     },
   },
-  'custom-1793229301887': { play: c => { if (c.even) { c.hitChosen(2); c.gain(1); } else { c.hitChosen(1); c.gain(2); } } }, // Pluie réparatrice
+  'custom-1793229301887': { play: c => { if (c.even) c.hitChosen(2); else if (c.odd) c.gain(2); } }, // Pluie réparatrice
   'custom-1793459547448': { play: c => { const drew = c.s.players[c.me].drewByEffectTurn === c.s.turn; c.upOrDown(); if (drew) c.gain(2); } }, // Onde Apaisante
-  'custom-1793556638911': { play: c => c.split(3 + 2 * c.board(c.me).filter(u => c.s.cards[u].eternal).length, 99) }, // Maelström
-  'custom-1793563740740': { // Braver la tempête
+  'custom-1793556638911': { canPlay: (s, uid) => (faceDownLegends(s, s.cards[uid].owner) - (s.cards[uid].flipped ? 1 : 0) >= 1 ? null : 'Il faut contrôler un autre légendaire face cachée.'), play: c => c.split(3 + 2 * c.board(c.me).filter(u => c.s.cards[u].eternal).length, 99) }, // Maelström
+  'custom-1793563740740': {}, // Braver la tempête (texte « À faire ? » : pas d'effet pour l'instant)
+  'custom-1796496844966': { // Boule de feu
     play: c => {
-      if (c.at(5)) {
-        const uid = c.pickCard('quel personnage adverse épuiser puis blesser (3) ?', ENEMY_CHAR);
-        if (uid) { c.tap(uid); c.hit({ kind: 'card', uid }, 3); }
-      } else c.hitChosen(3, ENEMY_CHAR, 'inflige 3 blessures à quel personnage adverse ?');
+      const at5 = c.at(5);
+      c.destroy(c.pickCard('détruis quel personnage adverse épuisé ?', { ...ENEMY_CHAR, exhausted: true }));
+      if (at5) return;
+      const [d] = c.pickCards('défausse une carte de ta main.', c.s.players[c.me].hand, 1, 1);
+      if (d) c.discard(d);
     },
   },
-  'custom-1796496844966': { play: destroyExhausted(5) }, // Contrôle 1
   'custom-1793564281684': { play: c => { const at5 = c.at(5); c.hitChosen(2); if (at5) c.spireBy(-3); } }, // Pluie de grêlons
   'custom-1793702742840': { // Mémoire de la dame
     play: c => {
@@ -302,7 +299,7 @@ const S: Record<string, CardScript> = {
   },
   'custom-1793713012475': { play: c => { if (c.at(2)) c.hitChosen(2); } }, // Nuage Farceur
   'custom-1795778023774': { play: c => { const at0 = c.at(0); c.prevent(1); if (at0) { c.s.players[c.me].minOneTurn = c.s.turn; c.log('Jusqu’à la fin du tour, ton Héros et tes personnages ne descendent pas sous 1 PV.'); } } }, // Aide des rêveurs d'Ondiane
-  'custom-1796497257293': { play: c => { c.draw(1); if (c.confirm('monter d’une Spire ?')) c.spireBy(1); } }, // Fragment d'Éther
+  'custom-1796497257293': { play: c => c.draw(1) }, // Fragment d'Éther
   'custom-1794090096285': { manual: 'Cette carte n’a pas de texte dans le deckbuilder.' }, // Franchir l'avalanche
 
   /* ---------------- Vent (Vert) ---------------- */
@@ -313,15 +310,15 @@ const S: Record<string, CardScript> = {
   'custom-1791495026181': { play: c => c.heroAtk(c.at(3) ? 3 : 2) }, // Légende du Guerrier Absolu
   'custom-1791735341359': {}, // Ours élastique (Arrive épuisé, Interception)
   'custom-1793452540470': { play: c => c.bounce(c.pickCard('renvoie un permanent que tu contrôles dans ta main.', MY_PERM)) }, // Clan d'ogres
-  'custom-1793556793976': { power: { cost: 1, label: 'Créer un jeton Dague', run: c => createDagger(c) } }, // Ellana, Fille du Vent (Héros)
+  'custom-1793556793976': { power: { cost: 1, label: 'Finesse 1 (1 volonté)', run: c => finesse(c, 1) } }, // Ellana, Fille du Vent (Héros)
   'custom-1793563568044': { abilities: [{ label: 'Redresser une carte de ton Imagination', cost: tapSelf, quick: true, run: c => c.untap(c.pickCard('redresser quelle carte de ton Imagination ?', { heroes: 'none', side: 'mine', kind: 'mana', exhausted: true })) }] }, // Informatrice Furtive (Réaction)
   'custom-1793563603212': { // Pas de l'ombre
     play: c => {
-      const even = c.even;
-      c.upOrDown();
-      if (!even) return;
-      const uid = c.pickCard('renvoyer un de tes permanents en main pour gagner 1 volonté ? (facultatif)', MY_PERM, true);
-      if (uid) { c.bounce(uid); c.tempMana(1); }
+      c.hitChosen(1, ANY_CHAR, 'inflige 1 blessure à quel personnage ?');
+      const uid = c.pickCard('renvoyer un de tes permanents en main pour redresser une carte de ton Imagination ? (facultatif)', MY_PERM, true);
+      if (!uid) return;
+      c.bounce(uid);
+      c.untap(c.pickCard('redresser quelle carte de ton Imagination ?', { heroes: 'none', side: 'mine', kind: 'mana', exhausted: true }, true));
     },
   },
   'custom-1793565060123': { play: c => c.bounce(c.pickCard('renvoie un permanent que tu contrôles en main.', MY_PERM)) }, // Vent désorientant
@@ -349,7 +346,7 @@ const S: Record<string, CardScript> = {
     cost: (s, uid) => defOf(s, uid).spire - (s.players[s.cards[uid].owner].board.some(u => named(s, u, "Gant d'Ambarinal")) ? 1 : 0),
     play: c => c.hit(c.enemyHero, 4),
   },
-  'custom-1793828642387': { play: c => { const even = c.even; c.prevent(2); if (even) createDagger(c); } }, // Sixième sens
+  'custom-1793828642387': { play: c => { const even = c.even; c.prevent(2); if (even) finesse(c, 1); } }, // Sixième sens
   'custom-1794088876396': { // Anomalie d'Hulm
     play: c => {
       c.destroy(c.pickCard('quel permanent détruire ?', ANY_PERM));
@@ -368,7 +365,7 @@ const S: Record<string, CardScript> = {
   'custom-1795880562343': { play: c => { const at3 = c.at(3); c.tempAtk(c.pickCard('quel personnage perd 2 ATK ?', ANY_CHAR), -2); if (at3) c.draw(1); } }, // Désarmement
 
   /* ---------------- Terre (Marron) ---------------- */
-  'MA-089': { abilities: [{ label: 'Blessures égales à ma force', cost: tapSelf, run: c => { if (c.uid) c.hit({ kind: 'card', uid: c.pickCard('quel personnage adverse ?', ENEMY_CHAR) ?? '' }, attackOf(c.s, c.uid)); } }] }, // Bjorn
+  'MA-089': { abilities: [{ label: 'Blessures égales à mon ATK (perso adverse redressé)', cost: tapSelf, run: c => { if (!c.uid) return; const t = c.pickCard('quel personnage adverse redressé ?', { ...ENEMY_CHAR, test: u => !c.s.cards[u].exhausted }); if (t) c.hit({ kind: 'card', uid: t }, attackOf(c.s, c.uid)); } }] }, // Bjorn Wil'Wayard
   'tslich-colonne-arrachee-v1': { play: c => { c.hitChosen(3, c.at(3) ? ANY : ANY_CHAR); } }, // Ruines arrachées
   'tslich-mur-schiste-v1': { play: c => c.tempHp(c.pickCard('quel personnage gagne 2 PV ce tour ?', MY_CHAR), 2) }, // Forteresse d'écailles
   'custom-1791480214686': { // Edwin (Héros)
@@ -422,16 +419,16 @@ const S: Record<string, CardScript> = {
   'custom-1792611916402': { play: c => c.prevent(4) }, // Parade
   'custom-1793227692104': { play: c => { c.token('Frontalier', c.at(4) ? 2 : 1); } }, // Renforts
   'custom-1793308407060': { play: c => { if (c.at(2)) c.marker(c.pickCard('place un marqueur +1/+1 sur un allié.', ANY_CHAR)); } }, // Chevalière Exemplaire
-  'custom-1793564893604': { play: c => { const at3 = c.at(3); c.destroy(c.pickCard('détruis quel objet non légendaire ?', { heroes: 'none', kind: 'object', nonLegend: true })); if (at3) c.draw(1); } }, // Éboulement
+  'custom-1793564893604': { play: c => { const at3 = c.at(3); c.destroy(c.pickCard('détruire un objet non légendaire ? (facultatif)', { heroes: 'none', kind: 'object', nonLegend: true }, true)); if (at3) c.draw(1); } }, // Éboulement
   'custom-1793637230197': { play: c => { c.prevent(6, untilMyNextTurn(c.s, c.me)); c.s.players[c.me].fortress = true; } }, // Forteresse Imprenable
   'custom-1793864092751': { play: c => { if (c.at(2)) c.tempHp(c.pickCard('quel personnage gagne 2 PV ce tour ?', MY_CHAR), 2); } }, // Jeune Écuyer
 
   /* ---------------- Foudre (Jaune) ---------------- */
   'MA-084': { play: c => c.upOrDown(), abilities: [{ label: 'Sacrifier : prochaine blessure +1', cost: sacrificeSelf, run: c => c.damageBonus(1) }] }, // Sphère Graphe
   'proto-ewilan-v1-hero': { power: { cost: 1, label: '1 blessure (1 volonté)', run: c => { c.hitChosen(1); } } }, // Ewilan
-  'proto-ewilan-v1-salim': { // Salim
+  'proto-ewilan-v1-salim': { // Salim : lorsqu'il attaque, on peut monter d'une Spire
     staticBonus: (s, uid) => (/camille|ewilan/i.test(heroDefOf(s, s.cards[uid].owner)?.name ?? '') ? { keywords: ['Interception'] } : {}),
-    triggers: { dealtDamage: { when: (_s, x) => self(x), run: c => { if (c.confirm('Salim a infligé des blessures : monter d’une Spire ?')) c.spireBy(1); } } },
+    triggers: { attacked: { when: (_s, x) => self(x), run: c => { if (c.confirm('Salim attaque : monter d’une Spire ?')) c.spireBy(1); } } },
   },
   'proto-ewilan-v1-etincelle': { play: c => { c.hitChosen(1); } }, // Étincelle hésitante
   'proto-ewilan-v1-foudre': { play: c => { const at3 = c.at(3); c.hit(c.enemyHero, 3); if (at3) c.spireBy(1); } }, // Foudre
@@ -519,11 +516,8 @@ const S: Record<string, CardScript> = {
   'tslich-griffe-imagination-v1': { // Griffe dans l'Imagination
     play: c => {
       c.upOrDown();
-      const p = c.s.players[c.me];
-      const engaged = p.engaged?.turn === c.s.turn ? p.engaged.uids.filter(u => c.s.cards[u]?.zone === 'board' && isAlly(c.s, u)) : [];
-      if (!engaged.length) return c.log('Aucun personnage adverse engagé ce tour.');
-      const uid = engaged.length === 1 ? engaged[0] : c.pickCard('quel personnage engagé ne se redressera pas ?', { heroes: 'none', side: 'enemy', kind: 'ally', test: u => engaged.includes(u) });
-      if (uid) { c.s.cards[uid].skipUntap = true; c.log(`${c.cardName(uid)} ne se redressera pas au début du tour suivant.`); }
+      if (c.s.players[c.me].sacrificedTurn !== c.s.turn) return c.log('Tu n’as sacrifié aucun permanent ce tour-ci.');
+      c.tap(c.pickCard('tu as sacrifié un permanent : engager un personnage adverse ? (facultatif)', { ...ENEMY_CHAR, test: u => !c.s.cards[u].exhausted }, true));
     },
   },
   'tslich-corruption-silencieuse-v1': { // Corruption silencieuse
@@ -560,7 +554,7 @@ const S: Record<string, CardScript> = {
       if (at4) c.hit(c.enemyHero, attackOf(c.s, uid), true);
     },
   },
-  'custom-1791736219148': { play: c => { if (c.confirm('monter d’une Spire ?')) c.spireBy(1); c.spireBy(-1, c.opp); } }, // Revanche
+  'custom-1791736219148': { play: c => { const at3 = c.at(3); if (c.confirm('monter d’une Spire ?')) c.spireBy(1); if (at3) c.spireBy(-1, c.opp); } }, // Revanche
   'custom-1791999265558': { // Mercenaire du chaos
     triggers: {
       attacked: {
@@ -587,13 +581,7 @@ const S: Record<string, CardScript> = {
   /* ---------------- Nouvelles cartes (Marchombres, Dagues…) ---------------- */
   'ELL-DAG-02': { triggers: daggerSacrificedTrigger }, // Dague Marchombre
   'custom-1796683933790': { play: c => c.becomeEternal(), abilities: [daggerAbility] }, // Dague (Dessin de base : payer 1 pour la sacrifier)
-  'ELL-DAG-03': { // Apprentie marchombre
-    abilities: [{
-      label: 'Sacrifier une Dague', cost: tapSelf,
-      condition: (s, uid) => (daggerCount(s, s.cards[uid].owner) ? null : 'Tu n’as pas de Dague.'),
-      run: c => { const d = pickDagger(c, 'quelle Dague sacrifier ?'); if (d) sacrificeDagger(c, d); },
-    }],
-  },
+  'ELL-DAG-03': { abilities: [{ label: 'Finesse 1', cost: tapSelf, run: c => finesse(c, 1) }] }, // Apprentie marchombre
   'ELL-DAG-04': { // Ceinture de Lames
     abilities: [{
       label: 'Créer un jeton Dague', cost: tapSelf,
@@ -603,15 +591,7 @@ const S: Record<string, CardScript> = {
       },
     }],
   },
-  'ELL-DAG-05': { // Point faible
-    play: c => {
-      const at1 = c.at(1);
-      c.hitChosen(2);
-      if (!at1) return;
-      const pick = c.option('créer ou sacrifier un jeton Dague ?', ['Créer une Dague', 'Sacrifier une Dague'], [false, daggerCount(c.s, c.me) === 0]);
-      if (pick === 0) createDagger(c); else { const d = pickDagger(c, 'quelle Dague sacrifier ?'); if (d) sacrificeDagger(c, d); }
-    },
-  },
+  'ELL-DAG-05': { play: c => { const at1 = c.at(1); c.hitChosen(2); if (at1) finesse(c, 1); } }, // Point faible
   'ELL-DAG-06': { // Chasse silencieuse
     play: c => {
       const high = c.high;
@@ -757,7 +737,7 @@ const S: Record<string, CardScript> = {
 
   /* ---------------- Nouvelles cartes (bibliothèque du 10 décembre) ---------------- */
   'custom-1796922037296': {}, // Professeur d'Al-Jeit (sans texte)
-  'custom-1796923377663': {}, // Fermière amicale (sans texte)
+  'custom-1796923377663': {}, // Fermière amicale (Interception ; se redresse sur un effet « ➔ Spire N » : géré par le moteur)
   'custom-1796923914039': {}, // Mr et Mme Duciel (sans texte)
   'custom-1796925689794': {}, // Sultan et Gengis (sans texte)
   'custom-1796929446769': {}, // Ewilan Gil' Sayan (texte provisoire : sans effet)
@@ -790,6 +770,7 @@ const S: Record<string, CardScript> = {
   },
   'custom-1796926822466': { // Ellana Caldin
     noRiposte: true,
+    dodgeWhenTargeted: true,
     abilities: [{
       label: 'Retourner en main (elle est attaquée)', quick: true,
       condition: (s, uid) => (s.pending?.kind === 'respond' && s.pending.attack?.target.kind === 'card' && s.pending.attack.target.uid === uid ? null : 'Seulement quand elle est la cible d’une attaque.'),
@@ -800,17 +781,56 @@ const S: Record<string, CardScript> = {
         c.log('Ellana Caldin esquive : elle remonte en main et l’attaque est annulée.');
       },
     }],
+    triggers: { bounced: { when: (_s, x) => self(x), run: c => finesse(c, 2) } },
+  },
+
+  /* ---------------- Nouvelles cartes (bibliothèque du 14 décembre) ---------------- */
+  'custom-1796932884139': {}, // Ranger du Poll (sans texte)
+  'custom-1796933983771': {}, // Les Mangemorts (Furtif)
+  'custom-1796934770130': { // Pedro le Ts'lich : une fois par tour, quand vous jouez un Dessin, épuisez un personnage adverse
     triggers: {
-      bounced: {
-        when: (_s, x) => self(x),
+      played: {
+        when: (s, x) => !!x.uid && s.cards[x.uid]?.zone === 'board' && x.event.player === x.owner && !!x.event.defId && categoryOf(s.defs[x.event.defId]) === 'drawing' && s.players[x.owner].pedroTurn !== s.turn,
         run: c => {
-          for (let n = 0; n < 2; n++) {
-            const d = pickDagger(c, `sacrifier une Dague (${n + 1}/2) ? (facultatif)`, true);
-            if (!d) break;
-            sacrificeDagger(c, d);
-          }
+          const t = c.pickCard('Pedro : épuiser quel personnage adverse ?', { ...ENEMY_CHAR, test: u => !c.s.cards[u].exhausted });
+          if (!t) return;
+          c.s.players[c.me].pedroTurn = c.s.turn;
+          c.tap(t);
         },
       },
+    },
+  },
+  'custom-1796937165561': {}, // Torche infinie (Flammèches et Brasiers +1 : géré par le moteur)
+  'custom-1796938625280': { play: c => c.gain(10) }, // Art du rêve
+  'custom-1797180915084': { play: c => { if (heroAttackOf(c.s, c.me) >= 5 && c.confirm('ton Héros a 5 ATK ou plus : monter d’une Spire ?')) c.spireBy(1); } }, // Dessinatrice à l'épée
+  'custom-1796988572066': { play: c => c.tap(c.pickCard('épuise quel personnage adverse ?', { ...ENEMY_CHAR, test: u => !c.s.cards[u].exhausted })) }, // Enchainé (Éternel)
+  'custom-1797014423637': { // Roi Raï (Héros)
+    power: {
+      cost: 0, tap: true, label: 'Éclaireur Raï ou prochain Raï −1',
+      run: c => {
+        const pick = c.option('Roi Raï :', ['Créer un jeton Éclaireur Raï', 'Le prochain personnage Raï joué ce tour coûte 1 de moins']);
+        if (pick === 0) c.token('Éclaireur Raï');
+        else { c.s.players[c.me].raiDiscountTurn = c.s.turn; c.log('Le prochain personnage Raï joué ce tour coûte 1 volonté de moins.'); }
+      },
+    },
+  },
+  'custom-1797014974406': { power: { cost: 1, label: 'Prochain soin : aussi aux personnages (1 volonté)', run: c => { c.s.players[c.me].artisTurn = c.s.turn; c.log('La prochaine fois que tu te soignes ce tour, tes personnages gagnent autant de PV jusqu’à la fin du tour.'); } } }, // Artis Valpierre (Héros)
+  'custom-1797175121718': { power: { cost: 1, label: 'Furtif à un personnage (1 volonté)', run: c => { const u = c.pickCard('quel personnage devient Furtif jusqu’à la fin du tour ?', MY_CHAR); if (u) { c.s.cards[u].furtifTurn = c.s.turn; c.log(`${c.cardName(u)} est Furtif jusqu’à la fin du tour.`); } } } }, // Salim, en quête d'avenir (Héros)
+  'custom-1797175413413': {}, // Héros Violet 2 (Ultime dès la Spire 5, +3 ATK si toutes ses légendaires sont face cachée : géré par le moteur)
+  'custom-1797175600997': { power: { cost: 1, label: 'Attirer les attaques (1 volonté)', run: c => { c.s.players[c.me].tauntUntil = c.s.turn + 1; c.log('Jusqu’à la fin du tour adverse, les attaques adverses doivent viser ton Héros.'); } } }, // Bjorn, ami bourru (Héros)
+  'custom-1797176450422': { play: c => finesse(c, c.board(c.me).some(u => isAlly(c.s, u) && (hasKeyword(c.s, u, 'Furtif') || c.s.cards[u].furtifTurn === c.s.turn)) ? 2 : 1) }, // Prendre de la hauteur
+  'custom-1797178037686': { play: c => { const high = c.high; c.spireBy(1, c.me); c.spireBy(1, c.opp); if (high) c.untap(c.pickCard('redresser quelle carte de ton Imagination ?', { heroes: 'none', side: 'mine', kind: 'mana', exhausted: true }, true)); } }, // Gotta go Fast
+  'custom-1797178622366': { // Tu es à moi ! : copie l'Ultime d'une légendaire face visible de l'Imagination adverse
+    play: c => {
+      const opts = c.s.players[c.opp].mana.filter(u => !c.s.cards[u].flipped && isLegendDef(defOf(c.s, u)) && defOf(c.s, u).id !== 'custom-1797178622366');
+      if (!opts.length) return c.log('Aucune légendaire face visible chez l’adversaire.');
+      const [u] = c.pickCards('copier l’effet de quelle légendaire adverse ?', opts, 1, 1);
+      if (!u) return;
+      const def = defOf(c.s, u);
+      c.log(`Tu es à moi ! copie ${def.name}.`);
+      if (categoryOf(def) !== 'drawing') { createToken(c.s, c.me, def); return; }
+      const sc = scriptOf(def);
+      (sc?.ultimate ?? sc?.play)?.(c);
     },
   },
 

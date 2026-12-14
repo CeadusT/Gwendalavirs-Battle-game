@@ -92,7 +92,10 @@ export const heroDefOf = (state: GameState, player: PlayerIndex): CardDef | null
 export function heroAttackOf(state: GameState, player: PlayerIndex): number {
   const p = state.players[player];
   const base = heroDefOf(state, player)?.attack ?? 0;
-  return Math.max(0, base + p.heroAttackBonus + weaponsOf(state, player).reduce((n, uid) => n + attackOf(state, uid), 0));
+  // Héros Violet 2 : +3 ATK si toutes ses légendaires sont face cachée.
+  const legends = p.mana.filter(uid => isLegendDef(defOf(state, uid)));
+  const violet = heroDefOf(state, player)?.id === 'custom-1797175413413' && legends.length > 0 && legends.every(uid => state.cards[uid].flipped) ? 3 : 0;
+  return Math.max(0, base + violet + p.heroAttackBonus + weaponsOf(state, player).reduce((n, uid) => n + attackOf(state, uid), 0));
 }
 export const heroHasReach = (state: GameState, player: PlayerIndex) =>
   weaponsOf(state, player).some(uid => grantsHeroReach(defOf(state, uid))) || state.players[player].heroNoRiposteTurn === state.turn;
@@ -241,6 +244,7 @@ export function bounceCard(state: GameState, uid: string) {
     const owner = card.owner;
     log(state, owner, 'play', `${name} devait remonter en main : elle est sacrifiée à la place.`);
     destroyCard(state, uid, owner);
+    state.players[owner].sacrificedTurn = state.turn;
     state.queue.push({ kind: 'trigger', player: owner, uid: null, defId, spire: state.players[owner].spire, event: 'sacrificed', data: { event: { type: 'sacrificed', player: owner } } });
     return;
   }
@@ -341,6 +345,12 @@ export function healHero(state: GameState, player: PlayerIndex, amount: number) 
   const gained = Math.max(0, Math.min(amount, p.heroMaxHealth - p.heroHealth));
   p.heroHealth += gained;
   log(state, player, 'play', gained ? `${p.name} gagne ${gained} PV (${p.heroHealth}).` : `${p.name} a déjà tous ses PV.`);
+  // Artis Valpierre : ce soin profite aussi aux personnages (+PV jusqu'à la fin du tour).
+  if (p.artisTurn === state.turn && amount > 0) {
+    p.artisTurn = 0;
+    for (const uid of p.board) if (isAlly(state, uid)) state.cards[uid].mods.push({ atk: 0, hp: amount, until: state.turn });
+    log(state, player, 'play', `Artis Valpierre : tes personnages gagnent ${amount} PV jusqu’à la fin du tour.`);
+  }
 }
 
 /** Les Personnages sans PV restants et les armes sans durabilité partent à la défausse. */

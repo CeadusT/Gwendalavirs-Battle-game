@@ -54,6 +54,7 @@ export interface CardInstance {
   token: boolean;         // jeton : disparaît quand il quitte le terrain
   noAttackTurn: number;   // ne peut pas attaquer pendant ce tour
   noAbilityTurn?: number; // ne peut pas utiliser ses capacités pendant ce tour (Gommeur, Prison de lumière)
+  furtifTurn?: number;     // Furtif jusqu'à la fin de ce tour (pouvoir de Salim)
   untapAtEnd: boolean;    // se redresse à la fin du tour (ex. Maniel après un combat gagné)
   onceTurn: number;       // tour où sa capacité « une fois par tour » a servi
   /** Corruption silencieuse : si son propriétaire l'utilise pour la mana, il subit des blessures. */
@@ -110,7 +111,12 @@ export interface PlayerState {
   tempeteDefId?: string;     // Tempête Furieuse jouée : renvois en main en chaîne
   tripleEternal?: boolean;   // Doppelganger : le prochain Dessin Éternel a son effet triplé
   heroIgnoreInterceptTurn?: number; // Dague Ellana : les attaques du Héros ignorent Interception
-  heroAttached?: string[];   // cartes attachées au Héros (Sabre d'Edwin), affichées sous lui
+  heroAttached?: string[];
+  sacrificedTurn?: number;   // a sacrifié un permanent ce tour (Griffe dans l'Imagination)
+  raiDiscountTurn?: number;  // Roi Raï : le prochain Raï joué ce tour coûte 1 de moins
+  artisTurn?: number;        // Artis Valpierre : le prochain soin de ce tour profite aussi aux personnages
+  tauntUntil?: number;       // Bjorn : les attaques adverses doivent viser le Héros jusqu'à ce tour
+  pedroTurn?: number;        // Pedro le Ts'lich : déjà déclenché ce tour   // cartes attachées au Héros (Sabre d'Edwin), affichées sous lui
   spire: number;           // 0 à 6, monte de 1 au début de chaque tour (sauf le premier)
   turnsPlayed: number;     // nombre de tours commencés
   mulliganDone: boolean;

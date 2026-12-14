@@ -148,6 +148,7 @@ export class Ctx {
     const answer = this.ask({ player: this.me, prompt: `${this.name} : ${prompt}`, kind: 'target', targets, optional });
     const t = answer && typeof answer === 'object' && !Array.isArray(answer) ? answer as Target : null;
     this.payParade(t);
+    if (t?.kind === 'card' && this.dodged(t.uid)) return null;
     return t;
   }
 
@@ -157,7 +158,20 @@ export class Ctx {
     const answer = this.ask({ player, prompt: `${this.name} : ${prompt}`, kind: 'target', targets, optional });
     const uid = answer && typeof answer === 'object' && !Array.isArray(answer) && 'kind' in answer && answer.kind === 'card' ? answer.uid : null;
     if (player === this.me && uid) this.payParade({ kind: 'card', uid });
+    if (uid && this.dodged(uid)) return null;
     return uid;
+  }
+
+  /** Ellana Caldin : ciblée par un Dessin adverse, son propriétaire peut la renvoyer en main (l'effet la rate). */
+  private dodged(uid: string): boolean {
+    const card = this.s.cards[uid];
+    if (!card || card.zone !== 'board' || card.owner === this.me || !this.fromDrawing) return false;
+    if (!scriptOf(defOf(this.s, uid))?.dodgeWhenTargeted) return false;
+    const answer = this.ask({ player: card.owner, prompt: `${this.name} vise ${defOf(this.s, uid).name} : la renvoyer en main ?`, kind: 'confirm' });
+    if (answer !== true) return false;
+    this.bounce(uid);
+    this.log(`${defOf(this.s, uid).name} esquive et remonte en main.`);
+    return true;
   }
 
   option(prompt: string, labels: string[], disabled: boolean[] = []): number {
@@ -184,6 +198,8 @@ export class Ctx {
     if (this.fromDrawing && /foudre/i.test(this.def?.subtype ?? '') && this.s.players[this.me].foudreBonusTurn === this.s.turn) amount += 1;
     // Brasier : vos Flammèche infligent 1 blessure de plus ce tour.
     if (/^flamm[èe]che/i.test(this.def?.name ?? '') && this.s.players[this.me].flammecheBonusTurn === this.s.turn) amount += 1;
+    // Torche infinie : vos Flammèches et Brasiers infligent 1 blessure de plus.
+    if (/^(flamm[èe]che|brasier)/i.test(this.def?.name ?? '') && this.board(this.me).some(u => defOf(this.s, u).id === 'custom-1796937165561')) amount += 1;
     // Rapide : le joueur visé peut répondre à toute instance de blessures.
     const victim = target.kind === 'hero' ? target.player : this.s.cards[target.uid]?.owner;
     if (!noRespond && victim !== undefined) {
@@ -486,7 +502,8 @@ export function putIntoPlay(state: GameState, uid: string) {
     const chosen = eternalSubtype && spire >= 5 && isChosenOne(heroDefOf(state, card.owner));
     const eternal = keywords.includes('Éternel') || chosen;
     if (eternal && boardUsed(state, card.owner) < RULES.boardSlots) {
-      enterBoard(state, card, keywords, true, /arrive (épuisée?|engagée?)/i.test(activeText(def, spire).text));
+      // Ewilan : le Dessin Éternel arrive épuisé dans la Réalité.
+      enterBoard(state, card, keywords, true, chosen || /arrive (épuisée?|engagée?)/i.test(activeText(def, spire).text));
       onBecameEternal(state, card.owner);
     } else moveTo(state, card, 'discard');
   } else {
@@ -572,7 +589,11 @@ hooks.daggersFree = (state, player) => state.players[player].board.some(uid => s
 
 hooks.cost = (state, uid) => {
   const def = state.defs[state.cards[uid].defId];
-  return scriptOf(def)?.cost?.(state, uid) ?? def.spire;
+  const base = scriptOf(def)?.cost?.(state, uid) ?? def.spire;
+  // Roi Raï : le prochain personnage Raï joué ce tour coûte 1 de moins.
+  const p = state.players[state.cards[uid].owner];
+  if (p.raiDiscountTurn === state.turn && /ra[ïi]/i.test(def.subtype) && categoryOf(def) === 'ally') return Math.max(0, base - 1);
+  return base;
 };
 
 /* ---------- Infos pour l'interface ---------- */

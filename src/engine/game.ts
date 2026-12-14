@@ -13,7 +13,7 @@ import {
   attackOf, categoryOf, changeSpire, checkDeaths, clampSpire, costOf, dealDamage, defOf, drawCards, emit, enterBoard, hasKeyword, healHero,
   heroAttackOf, heroHasReach, isAlly, isSummoningSick, log, manaAvailable, moveTo, newCardInstance, other, payMana, resetCard, spireLockedFor, endGame,
   destroyCard, weaponsOf, createToken, recordPlayed, boardUsed,
-  hooks,
+  hooks, heroDefOf,
 } from './core';
 import { REPLAY_ETERNAL, abilityReason, answer, canReplayEternal, drive, extraPlayReason, heroPowerOf, pushEffect, putIntoPlay, quickNow, quickPlayable, replayEternalReason, scriptOf } from './effects';
 
@@ -84,6 +84,8 @@ export function cannotTargetReason(state: GameState, target: Target, attacker?: 
   const untappedOk = !!attacker && attacker !== HERO_ATTACKER && !!state.cards[attacker] && !!scriptOf(defOf(state, attacker))?.canAttackUntapped?.(state, attacker);
   if (!card.exhausted && !untappedOk) return 'Cette carte est redressée : on ne peut attaquer que les cartes engagées.';
   if (hasKeyword(state, target.uid, 'Inciblable')) return 'Inciblable : cette carte ne peut pas être attaquée.';
+  if (hasKeyword(state, target.uid, 'Furtif') || card.furtifTurn === state.turn) return 'Furtif : cette carte ne peut pas être attaquée.';
+  if ((state.players[enemy].tauntUntil ?? -1) >= state.turn) return 'Bjorn : les attaques doivent viser son Héros.';
   if (state.players[enemy].untargetableUntil >= state.turn) return 'Fumigènes : ses permanents ne peuvent pas être ciblés.';
   return null;
 }
@@ -130,7 +132,8 @@ export function cannotUltimateReason(state: GameState, uid: string): string | nu
   if (card.flipped) return 'Cet Ultime a déjà été joué.';
   if (!isLegendDef(defOf(state, uid))) return 'Cette carte de volonté n’a pas d’Ultime.';
   const spire = state.players[card.owner].spire;
-  if (spire < RULES.ultimateSpire) return `L’Ultime se joue à la Spire ${RULES.ultimateSpire} (tu es à ${spire}).`;
+  const ultAt = heroDefOf(state, card.owner)?.id === 'custom-1797175413413' ? 5 : RULES.ultimateSpire; // Héros Violet 2
+  if (spire < ultAt) return `L’Ultime se joue à la Spire ${ultAt} (tu es à ${spire}).`;
   return scriptOf(defOf(state, uid))?.canPlay?.(state, uid) ?? null;
 }
 
@@ -276,8 +279,17 @@ function applyRaw(previous: GameState, action: Action): ActionResult {
         player.tiersCount += 1;
       }
       // Maître Carboist : un effet « ➔ Spire N » (à numéro) qui s'active → +1 PV par Carboist.
+      // Effet « ➔ Spire N » activé : Maître Carboist (Basses Spires, +1 PV) et Fermière amicale (se redresse).
       if ([...plainText(def.text).matchAll(/➔\s*Spires?\s+(\d)/gi)].some(m => Number(m[1]) === player.spire)) {
-        for (const u of player.board) if (state.cards[u] && /carboist/i.test(defOf(state, u).name)) healHero(state, card.owner, 1);
+        for (const u of [...player.board]) {
+          if (!state.cards[u]) continue;
+          if (/carboist/i.test(defOf(state, u).name) && player.spire <= 2) healHero(state, card.owner, 1);
+          if (defOf(state, u).id === 'custom-1796923377663' && state.cards[u].exhausted) {
+            state.cards[u].exhausted = false;
+            state.cards[u].noAttackTurn = state.turn;
+            log(state, card.owner, 'play', 'Fermière amicale se redresse (elle ne peut plus attaquer ce tour-ci).');
+          }
+        }
       }
       const responding = state.pending?.kind === 'respond' && card.owner === state.pending.defender;
       log(state, card.owner, 'play', `${player.name} joue ${def.name}${cost ? ` (${cost} volonté)` : ''}, à la Spire ${player.spire}${responding ? ', en réponse' : ''}.`);
@@ -285,6 +297,8 @@ function applyRaw(previous: GameState, action: Action): ActionResult {
       const before = state.queue.length;
       putIntoPlay(state, action.uid);
       emit(state, { type: 'played', player: card.owner, uid: action.uid, defId: card.defId, amount: cost });
+      // Roi Raï : la réduction ne sert qu'une fois.
+      if (player.raiDiscountTurn === state.turn && /ra[ïi]/i.test(def.subtype) && categoryOf(def) === 'ally') player.raiDiscountTurn = 0;
       if (responding) {
         // Une réponse se résout avant ce à quoi elle répond.
         const added = state.queue.splice(before);
@@ -384,7 +398,7 @@ function applyRaw(previous: GameState, action: Action): ActionResult {
       if (ability.cost?.mana) payMana(state, owner, ability.cost.mana);
       if (ability.cost?.counter) card.counters -= 1;
       if (ability.cost?.tap) card.exhausted = true;
-      if (ability.cost?.sacrifice) destroyCard(state, action.uid, owner);
+      if (ability.cost?.sacrifice) { destroyCard(state, action.uid, owner); state.players[owner].sacrificedTurn = state.turn; }
       const responding = state.pending?.kind === 'respond' && owner === state.pending.defender;
       const before = state.queue.length;
       pushEffect(state, ref);
@@ -624,9 +638,11 @@ function fight(state: GameState, attacker: Attacker, target: Target) {
     const defender = target.uid;
     const riposte = canRiposte(state, defender, attacker);
     log(state, me, 'attack', `${name} attaque ${defOf(state, defender).name}${riposte ? ', qui réplique' : ''}.`);
-    const back = riposte ? attackOf(state, defender) : 0;
+    let back = riposte ? attackOf(state, defender) : 0;
     dealDamage(state, target, power, { by: me, source, combat: true, reason: name });
     if (riposte) {
+      // Edwin, général des armées : lorsqu'il attaque, il prévient une blessure.
+      if (byHero && heroDefOf(state, me)?.id === 'custom-1791480214686' && back > 0) { back -= 1; log(state, me, 'attack', 'Edwin prévient une blessure.'); }
       if (byHero) dealDamage(state, { kind: 'hero', player: me }, back, { by: other(me), source: defender, combat: true, reason: `${defOf(state, defender).name} réplique` });
       else dealDamage(state, { kind: 'card', uid: attacker }, back, { by: other(me), source: defender, combat: true, reason: `${defOf(state, defender).name} réplique` });
     }

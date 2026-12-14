@@ -11,7 +11,7 @@
 import type { CardDef } from './types';
 
 export const KEYWORDS = [
-  'Fonceur', 'Interception', 'Vigueur', 'Robuste', 'Portée', 'Immunité au combat', 'Hiatus', 'Inciblable', 'Éternel',
+  'Fonceur', 'Interception', 'Vigueur', 'Robuste', 'Portée', 'Immunité au combat', 'Hiatus', 'Inciblable', 'Éternel', 'Furtif',
 ] as const;
 export type Keyword = (typeof KEYWORDS)[number];
 
@@ -25,6 +25,7 @@ export const KEYWORD_HELP: Record<Keyword, string> = {
   Hiatus: 'Ne peut pas être ciblée par des Dessins.',
   Inciblable: 'Ne peut pas être ciblée par des Dessins ni attaquée.',
   Éternel: 'Le Dessin reste en jeu.',
+  Furtif: 'Ne peut pas être attaqué.',
 };
 
 /* Texte brut, sans balises ni entités HTML. */
