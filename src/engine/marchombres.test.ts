@@ -355,12 +355,12 @@ describe('autres cartes', () => {
 });
 
 describe('Sabre d’Edwin', () => {
-  it('son Ultime l’attache au Héros (pas de copie sur le terrain) et améliore le pouvoir d’Edwin', () => {
+  it('son Ultime le pose sur le terrain (une place) et améliore le pouvoir d’Edwin', () => {
     const edwin = byId('custom-1791480214686');
     let s = game([edwin, ellana], [byId('custom-1791496169480')]);
     s = ultimate(s, 0, 'custom-1791496169480');
-    expect(s.players[0].board).toHaveLength(0);
-    expect(s.players[0].heroAttached?.map(d => s.defs[d].name)).toEqual(['Sabre d\'Edwin Til\' Illan']);
+    expect(s.players[0].board.map(u => defOf(s, u).name)).toEqual(['Sabre d\'Edwin Til\' Illan']);
+    expect(s.players[0].heroAttached ?? []).toHaveLength(0);
     s = act(s, { type: 'HERO_POWER', player: 0 });
     expect(s.players[0].heroAttackBonus).toBe(2);
     expect(s.players[0].heroNoRiposteTurn).toBe(s.turn);
