@@ -104,6 +104,8 @@ export function GameScreen({ initial, hotseat: localHotseat, onRematch, onQuit, 
   const [logRefs, setLogRefs] = useState<Set<string>>(new Set());
   const [banner, setBanner] = useState<{ key: number; title: string; sub: string } | null>(null);
   const [quake, setQuake] = useState(false);
+  // « Voir le plateau » : cache les fenêtres (choix, réaction, interception…) pour regarder le jeu.
+  const [peek, setPeek] = useState(false);
   const [shaking, setShaking] = useState<Set<string>>(new Set());
   const stageRef = useRef<HTMLDivElement>(null);
   const rects = useRef<Map<string, Point>>(new Map());
@@ -154,7 +156,7 @@ export function GameScreen({ initial, hotseat: localHotseat, onRematch, onQuit, 
   const choose = (value: Answer) => { if (dispatch({ type: 'CHOOSE', answer: value })) { setPicked([]); setAlloc({}); } };
 
   // Nouvelle question : la répartition repart de zéro.
-  useEffect(() => { setAlloc({}); }, [state.resolving?.ask]);
+  useEffect(() => { setAlloc({}); setPeek(false); }, [state.resolving?.ask, state.pending, state.phase]);
 
   // Mise en avant des cartes jouées par l'adversaire.
   useEffect(() => {
@@ -324,6 +326,7 @@ export function GameScreen({ initial, hotseat: localHotseat, onRematch, onQuit, 
       if (e.target instanceof HTMLInputElement) return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); undo(); }
       else if (e.key === 'Escape') { setSelected(null); setMenu(null); setDiscardOf(null); setHandDiscard(null); }
+      else if (e.key.toLowerCase() === 'v') setPeek(v => !v)
       else if (e.key === ' ' && !(e.target instanceof HTMLButtonElement)) { e.preventDefault(); spaceRef.current(); }
     };
     window.addEventListener('keydown', onKey);
@@ -498,7 +501,7 @@ export function GameScreen({ initial, hotseat: localHotseat, onRematch, onQuit, 
     const enemyOfActive = player !== state.active;
     const heroTargetable = !!attackerNow && enemyOfActive && myTurn && !cannotTargetReason(state, { kind: 'hero', player }, attackerNow);
     const heroCanAttack = mine && myTurn && !cannotAttackReason(state, HERO_ATTACKER);
-    const powerUsed = p.heroPowerTurn === state.turn;
+    const powerUsed = state.turn > 0 && p.heroPowerTurn === state.turn;
     const power = heroPowerOf(state, player);
     const powerWhy = cannotHeroPowerReason(state, player);
     const heroStyle = {
@@ -688,7 +691,7 @@ export function GameScreen({ initial, hotseat: localHotseat, onRematch, onQuit, 
   const oppHand = state.players[top].hand.length;
 
   return (
-    <div className="game" onClick={() => setMenu(null)}>
+    <div className={`game${peek ? ' is-peek' : ''}`} onClick={() => setMenu(null)}>
       <div className={`stage${quake ? ' is-quake' : ''}`} ref={stageRef} style={{ '--scale': scale } as CSSProperties}>
         <div className="table"><div className="mat"><div className="mat-mid" /></div></div>
 
@@ -768,6 +771,7 @@ export function GameScreen({ initial, hotseat: localHotseat, onRematch, onQuit, 
               <div className="react-top">
                 {pend.uid && state.cards[pend.uid] && <div className="react-source" {...hoverProps(pend.uid)}><CardView def={defOf(state, pend.uid)} size={92} /></div>}
                 <div className="react-what"><small>Réaction possible</small><b>{what}</b></div>
+                <button className="btn btn-peek" onClick={e => { e.stopPropagation(); setPeek(true); }} title="Cacher cette fenêtre pour regarder le plateau (touche V)">👁 Voir le plateau</button>
                 <button className="btn btn-primary react-pass" onClick={() => dispatch({ type: 'PASS' })}>Passer <kbd>Espace</kbd></button>
               </div>
               <div className="react-cards">
@@ -825,6 +829,7 @@ export function GameScreen({ initial, hotseat: localHotseat, onRematch, onQuit, 
               <div className="ask-sub">Clic sur une cible : +1 blessure · clic droit : −1. <b>{allocTotal} / {ask.amount}</b> réparties{(ask.maxTargets ?? 99) < 99 ? `, ${ask.maxTargets} cibles au plus` : ''}.</div>
             )}
             <div className="ask-buttons">
+              <button className="btn btn-peek" onClick={e => { e.stopPropagation(); setPeek(true); }} title="Cacher cette fenêtre pour regarder le plateau (touche V)">👁 Voir le plateau</button>
               {ask.kind === 'distribute' && <>
                 <button className="btn btn-primary" disabled={allocTotal !== ask.amount} onClick={() => choose({ alloc })}>Valider</button>
                 <button className="btn" disabled={!allocTotal} onClick={() => setAlloc({})}>Tout retirer</button>
@@ -858,6 +863,8 @@ export function GameScreen({ initial, hotseat: localHotseat, onRematch, onQuit, 
         ))}
         {banner && <div key={banner.key} className="turn-banner"><b>{banner.title}</b><span>{banner.sub}</span></div>}
 
+        {peek && <button className="peek-back" onClick={e => { e.stopPropagation(); setPeek(false); }}>↩ Revenir au choix <kbd>V</kbd></button>}
+
         {toast && <div className="toast">{toast}</div>}
       </div>
 
@@ -882,6 +889,7 @@ export function GameScreen({ initial, hotseat: localHotseat, onRematch, onQuit, 
               })}
             </div>
             <div className="dialog-buttons">
+              <button className="btn btn-peek" onClick={e => { e.stopPropagation(); setPeek(true); }} title="Cacher cette fenêtre pour regarder le plateau (touche V)">👁 Voir le plateau</button>
               {!online && <button className="btn btn-back" onClick={undo} title="Annule l’action en cours (la carte revient)">↶ Retour</button>}
               {ask.optional && <button className="btn" onClick={() => choose(null)}>Passer</button>}
               <button className="btn btn-primary" disabled={picked.length < Math.max(ask.min ?? 0, ask.optional ? 1 : 0) || picked.length > (ask.max ?? Infinity)} onClick={() => choose(picked)}>{ask.optional && ask.max === 1 ? 'Jouer cette carte' : 'Valider'}</button>
@@ -915,6 +923,7 @@ export function GameScreen({ initial, hotseat: localHotseat, onRematch, onQuit, 
               ))}
             </div>
             <div className="dialog-buttons">
+              <button className="btn btn-peek" onClick={e => { e.stopPropagation(); setPeek(true); }} title="Cacher cette fenêtre pour regarder le plateau (touche V)">👁 Voir le plateau</button>
               <button className="btn" onClick={() => dispatch({ type: 'INTERCEPT', uid: null })}>Laisser passer</button>
             </div>
           </div>
@@ -940,6 +949,7 @@ export function GameScreen({ initial, hotseat: localHotseat, onRematch, onQuit, 
               })}
             </div>
             <div className="dialog-buttons">
+              <button className="btn btn-peek" onClick={e => { e.stopPropagation(); setPeek(true); }} title="Cacher cette fenêtre pour regarder le plateau (touche V)">👁 Voir le plateau</button>
               <button className="btn btn-primary" onClick={() => dispatch({ type: 'MULLIGAN', player: viewer, uids: mulligan })}>
                 {mulligan.length ? `Changer ${mulligan.length} carte${mulligan.length > 1 ? 's' : ''}` : 'Garder ma main'}
               </button>
@@ -989,6 +999,7 @@ export function GameScreen({ initial, hotseat: localHotseat, onRematch, onQuit, 
             <h2>{state.winner === null ? 'Égalité' : `${state.players[state.winner].name} gagne !`}</h2>
             <p>{state.log[state.log.length - 1]?.text}</p>
             <div className="dialog-buttons">
+              <button className="btn btn-peek" onClick={e => { e.stopPropagation(); setPeek(true); }} title="Cacher cette fenêtre pour regarder le plateau (touche V)">👁 Voir le plateau</button>
               {!online && <button className="btn" onClick={undo}>Annuler le dernier coup</button>}
               <button className="btn" onClick={onQuit}>Menu</button>
               {(!online || online.isHost) && <button className="btn btn-primary" onClick={onRematch}>Revanche</button>}

@@ -300,8 +300,7 @@ h2 {
   z-index: 40;
   display: grid;
   place-items: center;
-  background: rgba(5,4,3,.72);
-  backdrop-filter: blur(3px);
+  background: rgba(5,4,3,.6);
 }
 
 .overlay--pass {
@@ -1397,7 +1396,7 @@ h2 {
 .endTurn.is-pass { background: linear-gradient(180deg, #8fc8f2, #3f86c2); border-color: #1f4566; color: #0d2233; }
 
 /* Bandeau de réactions */
-.react-tray { position: absolute; left: 50%; bottom: 210px; transform: translateX(-50%); width: min(980px, 72%); z-index: 70; background: rgba(12,20,30,.95); border: 3px solid #5aa9e6; border-radius: 18px; padding: 14px 18px; box-shadow: 0 20px 60px rgba(0,0,0,.7); color: #eef4fa; }
+.react-tray { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); width: min(980px, 72%); z-index: 70; background: rgba(12,20,30,.95); border: 3px solid #5aa9e6; border-radius: 18px; padding: 14px 18px; box-shadow: 0 20px 60px rgba(0,0,0,.7); color: #eef4fa; }
 .react-top { display: flex; align-items: center; gap: 14px; }
 .react-what { flex: 1; display: grid; }
 .react-what small { font: 700 13px 'Alegreya Sans', sans-serif; color: #8fc8f2; letter-spacing: .04em; }
@@ -1455,3 +1454,10 @@ h2 {
 .journal-line.is-blocked { color: #ffe28a; }
 .journal-line.k-turn { font-weight: 700; color: #f3dc9a; }
 .journal-ico { opacity: .8; text-align: center; }
+
+/* « Voir le plateau » : les fenêtres disparaissent, un bouton permet d'y revenir. */
+.game.is-peek .overlay:not(.overlay--pass), .game.is-peek .react-tray, .game.is-peek .ask:not(.ask--wait), .game.is-peek .dialog-zoom { display: none !important; }
+.btn-peek { background: rgba(255,255,255,.08); border: 1px solid #8a7552; color: #f3ead2; }
+.peek-back { position: absolute; left: 50%; top: 18px; transform: translateX(-50%); z-index: 90; background: #e8c25a; color: #2a1a07; border: 3px solid #6b4a17; border-radius: 99px; padding: 10px 22px; font: 700 20px 'Cinzel', serif; cursor: pointer; box-shadow: 0 8px 24px rgba(0,0,0,.6); animation: peekPulse 1.6s ease-in-out infinite; }
+.peek-back kbd { font: 12px 'Alegreya Sans', sans-serif; opacity: .7; margin-left: 6px; }
+@keyframes peekPulse { 50% { box-shadow: 0 0 0 6px rgba(232,194,90,.35), 0 8px 24px rgba(0,0,0,.6); } }

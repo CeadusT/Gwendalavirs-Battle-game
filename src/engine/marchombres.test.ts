@@ -1,6 +1,6 @@
 /* Règles et cartes récentes : Dagues, Réaction, Spires, nouvelles cartes de « D'un monde à l'autre ». */
 import { describe, expect, it } from 'vitest';
-import { abilitiesOf, applyAction, createGame, defOf, manaAvailable } from './game';
+import { abilitiesOf, applyAction, cannotTargetReason, createGame, defOf, manaAvailable } from './game';
 import { attackOf, createToken } from './core';
 import { REPLAY_ETERNAL } from './effects';
 import { SET1_CARDS } from '../data/pool';
@@ -447,5 +447,19 @@ describe('Correctifs Ts’lich / Foudre', () => {
     s = passWhile(s);
     expect(s.cards[a].damage).toBe(2);
     expect(s.cards[b].damage).toBe(2);
+  });
+});
+
+describe('Furtif', () => {
+  it('ne peut être attaqué que par un personnage Furtif', () => {
+    const s = game([ellana, ellana]);
+    const foe = enemyChar(s, 1, 3);
+    s.cards[foe].exhausted = true;
+    s.cards[foe].keywords.push('Furtif');
+    const plain = createToken(s, 0, { ...filler, id: 'plain', name: 'Normal', attack: 2, health: 2, text: '' })!;
+    const sneaky = createToken(s, 0, { ...filler, id: 'sneaky', name: 'Furtif', attack: 2, health: 2, text: '' })!;
+    s.cards[sneaky].keywords.push('Furtif');
+    expect(cannotTargetReason(s, { kind: 'card', uid: foe }, plain)).toMatch(/Furtif/);
+    expect(cannotTargetReason(s, { kind: 'card', uid: foe }, sneaky)).toBeNull();
   });
 });

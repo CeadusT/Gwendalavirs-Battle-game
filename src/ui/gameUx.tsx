@@ -10,7 +10,7 @@ export const KEYWORD_INFO: [RegExp, string, string][] = [
   [/\bR[ée]action\b|\bRapide\b/i, 'Réaction', 'Se joue aussi pendant le tour adverse, en réponse à une attaque ou un effet.'],
   [/\bFinesse\b/i, 'Finesse X', 'Au choix : créer X jetons Dague, ou sacrifier X Dagues, ou ne rien faire.'],
   [/\bDague\s*\(/i, 'Dague', 'Sacrifiée par un effet : inflige 2 blessures (Héros ou personnage épuisé). Renvoyée en main : sacrifiée à la place.'],
-  [/\bFurtif\b/i, 'Furtif', 'Ne peut pas être attaqué.'],
+  [/\bFurtif\b/i, 'Furtif', 'Ne peut être attaqué que par un personnage Furtif.'],
   [/\bInciblable\b/i, 'Inciblable', 'Ne peut être ni ciblé par des Dessins, ni attaqué.'],
   [/\bInterception\b/i, 'Interception', 'Quand ton Héros est attaqué, ce personnage peut s’engager pour prendre l’attaque à sa place.'],
   [/\bFonceur\b/i, 'Fonceur', 'Peut attaquer et utiliser son effet dès son arrivée en jeu.'],
@@ -55,7 +55,7 @@ export function chipsFor(state: GameState, uid: string): { label: string; tone: 
   if (atk) chips.push({ label: `${atk > 0 ? '+' : ''}${atk} ATK`, tone: atk > 0 ? 'up' : 'down', title: 'Jusqu’à la fin du tour' });
   if (hp) chips.push({ label: `${hp > 0 ? '+' : ''}${hp} PV`, tone: hp > 0 ? 'up' : 'down', title: 'Jusqu’à la fin du tour' });
   if (card.counters > 0) chips.push({ label: `+${card.counters}/+${card.counters}`, tone: 'up', title: 'Marqueurs +1/+1' });
-  if (card.furtifTurn === state.turn) chips.push({ label: 'Furtif', tone: 'info', title: 'Ne peut pas être attaqué ce tour-ci' });
+  if (card.furtifTurn === state.turn) chips.push({ label: 'Furtif', tone: 'info', title: 'Seul un perso Furtif peut l’attaquer ce tour-ci' });
   if (card.skipUntap) chips.push({ label: 'Bloqué', tone: 'down', title: 'Ne se redressera pas au début du prochain tour de son propriétaire' });
   if (card.noAttackTurn === state.turn) chips.push({ label: 'N’attaque plus', tone: 'down', title: 'Ne peut plus attaquer ce tour-ci' });
   const native = plainText(def.text).toLowerCase();

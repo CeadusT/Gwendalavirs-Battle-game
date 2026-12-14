@@ -84,7 +84,10 @@ export function cannotTargetReason(state: GameState, target: Target, attacker?: 
   const untappedOk = !!attacker && attacker !== HERO_ATTACKER && !!state.cards[attacker] && !!scriptOf(defOf(state, attacker))?.canAttackUntapped?.(state, attacker);
   if (!card.exhausted && !untappedOk) return 'Cette carte est redressée : on ne peut attaquer que les cartes engagées.';
   if (hasKeyword(state, target.uid, 'Inciblable')) return 'Inciblable : cette carte ne peut pas être attaquée.';
-  if (hasKeyword(state, target.uid, 'Furtif') || card.furtifTurn === state.turn) return 'Furtif : cette carte ne peut pas être attaquée.';
+  // Furtif : seul un attaquant lui-même Furtif peut l'attaquer.
+  const isFurtif = (u: string) => hasKeyword(state, u, 'Furtif') || state.cards[u]?.furtifTurn === state.turn;
+  const furtifAttacker = !!attacker && attacker !== HERO_ATTACKER && !!state.cards[attacker] && isFurtif(attacker);
+  if (isFurtif(target.uid) && !furtifAttacker) return 'Furtif : seul un personnage Furtif peut l’attaquer.';
   if ((state.players[enemy].tauntUntil ?? -1) >= state.turn) return 'Bjorn : les attaques doivent viser son Héros.';
   if (state.players[enemy].untargetableUntil >= state.turn) return 'Fumigènes : ses permanents ne peuvent pas être ciblés.';
   return null;
