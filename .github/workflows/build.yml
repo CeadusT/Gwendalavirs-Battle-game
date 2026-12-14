@@ -32,7 +32,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest, ubuntu-latest]
+        os: [windows-latest]  # Windows seulement (Mac et Linux retirés à la demande)
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
