@@ -69,6 +69,8 @@ export class Ctx {
   /** Griffe dans l'Imagination : à un niveau verrouillé, les effets « ➔ Spire X » ne marchent pas. */
   get tiersOn() {
     const lock = this.s.players[this.me].lockedTier;
+    // Abîmer les Spires : l'effet « ➔ Spire » de cette carte est annulé.
+    if (this.ref.uid && this.s.cards[this.ref.uid]?.noTiersTurn === this.s.turn) return false;
     return !lock || lock.until < this.s.turn || lock.level !== this.spire;
   }
   get even() { return this.tiersOn && this.spire % 2 === 0; }

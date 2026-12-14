@@ -210,15 +210,13 @@ describe('Spires et Ts’lich', () => {
     expect(s.players[1].spire).toBe(sp);
   });
 
-  it('Asservissement engage un personnage → Héros Ts’lich : Éclaireur Raï ; Griffe après un sacrifice : engage un personnage', () => {
+  it('Asservissement engage un personnage ; Griffe après un sacrifice : engage un personnage', () => {
     let s = game([tslich, ellana], [byId('custom-1791736171572'), byId('tslich-griffe-imagination-v1')]);
     s.players[0].spire = 3; s.players[1].spire = 1;
     const victim = enemyChar(s, 1, 4);
     [s] = play(s, 0, 'custom-1791736171572');
     s = choose(s, { kind: 'card', uid: victim });
-    expect(s.resolving?.ask.kind).toBe('confirm');
-    s = choose(s, true);
-    expect(s.players[0].board.some(u => /raï/i.test(defOf(s, u).name))).toBe(true);
+    expect(s.cards[victim].exhausted).toBe(true);
     // Griffe : seulement si on a sacrifié un permanent ce tour → engager un personnage adverse.
     const other = enemyChar(s, 1, 4);
     s.players[0].sacrificedTurn = s.turn;
@@ -436,18 +434,17 @@ describe('Correctifs Ts’lich / Foudre', () => {
     expect(attackOf(s, meneur)).toBe(before + 1);
   });
 
-  it('Héros Ts’lich : réagit quand le perso Ts’lich engage sa cible en attaquant', () => {
-    let s = game([tslich, tslich]);
-    s.players[0].spire = 4;
-    const t = createToken(s, 0, byId('custom-1793994311154'))!;
-    s.cards[t].enteredOnTurn = 0;
-    const foe = enemyChar(s, 1, 9, 0);
-    s = passWhile(act(s, { type: 'ATTACK', attacker: t, target: { kind: 'card', uid: foe } }));
-    expect(s.resolving?.ask.kind).toBe('confirm');
-    s = choose(s, true);
-    expect(s.players[0].board.some(u => /raï/i.test(defOf(s, u).name))).toBe(true);
-    expect(s.players[0].heroExhausted).toBe(true);
+  it('Héros Ts’lich : l’adversaire a 3 compteurs Verrou, chaque montée de Spire en retire un', () => {
+    let s = game([tslich, ellana]);
+    expect(s.players[1].verrou).toBe(3);
+    // Premier tour de l'adversaire : pas de montée ; à son tour suivant, la montée retire un compteur.
+    for (let n = 0; n < 3; n++) { s = act(s, { type: 'END_TURN', discard: s.players[s.active].hand.slice(6) }); s = passWhile(s); }
+    const before = s.players[1].spire;
+    expect(s.active).toBe(1);
+    expect(before).toBe(1);
+    expect(s.players[1].verrou).toBe(2);
   });
+
 
   it('Arc électrique : le bonus de Sphère Graphe s’ajoute sur chaque personnage touché', () => {
     let s = game([ellana, ellana], [byId('ewilan-arc-electrique-v1')]);

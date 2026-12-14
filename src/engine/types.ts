@@ -55,7 +55,8 @@ export interface CardInstance {
   noAttackTurn: number;   // ne peut pas attaquer pendant ce tour
   noAbilityTurn?: number; // ne peut pas utiliser ses capacités pendant ce tour (Gommeur, Prison de lumière)
   furtifTurn?: number;
-  daggerStock?: number;    // Jamais sans mes lames : Dagues gardées en marqueurs sur la carte     // Furtif jusqu'à la fin de ce tour (pouvoir de Salim)
+  daggerStock?: number;
+  noTiersTurn?: number;    // Abîmer les Spires : ses effets « ➔ Spire » sont annulés ce tour    // Jamais sans mes lames : Dagues gardées en marqueurs sur la carte     // Furtif jusqu'à la fin de ce tour (pouvoir de Salim)
   untapAtEnd: boolean;    // se redresse à la fin du tour (ex. Maniel après un combat gagné)
   onceTurn: number;       // tour où sa capacité « une fois par tour » a servi
   /** Corruption silencieuse : si son propriétaire l'utilise pour la mana, il subit des blessures. */
@@ -113,6 +114,8 @@ export interface PlayerState {
   tripleEternal?: boolean;   // Doppelganger : le prochain Dessin Éternel a son effet triplé
   heroIgnoreInterceptTurn?: number; // Dague Ellana : les attaques du Héros ignorent Interception
   heroAttached?: string[];
+  playmat?: string | null;   // tapis de jeu choisi (illustration de sa moitié du plateau)
+  verrou?: number;           // compteurs Verrou (Ts'lich) : une montée de Spire en retire un à la place
   sacrificedTurn?: number;   // a sacrifié un permanent ce tour (Griffe dans l'Imagination)
   raiDiscountTurn?: number;  // Roi Raï : le prochain Raï joué ce tour coûte 1 de moins
   artisTurn?: number;        // Artis Valpierre : le prochain soin de ce tour profite aussi aux personnages

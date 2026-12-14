@@ -400,6 +400,12 @@ export function changeSpire(state: GameState, player: PlayerIndex, delta: number
     log(state, player, 'spire', `Verrou dans les Spires : ${p.name} ne peut pas changer de Spire.`);
     return 0;
   }
+  // Compteurs Verrou : chaque montée de Spire en retire un à la place.
+  while (delta > 0 && (p.verrou ?? 0) > 0) {
+    p.verrou! -= 1;
+    delta -= 1;
+    log(state, player, 'spire', `${p.name} devait monter d’une Spire : un compteur Verrou est retiré à la place (reste ${p.verrou}).`);
+  }
   const before = p.spire;
   p.spire = clampSpire(p.spire + delta);
   const moved = p.spire - before;

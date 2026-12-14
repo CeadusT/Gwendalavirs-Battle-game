@@ -11,6 +11,7 @@ import { DEMO_DECKS } from './data/demoDecks';
 import { refreshDeck } from './data/pool';
 import { DeckLibrary } from './ui/DeckLibrary';
 import { SettingsTab, playTrack } from './ui/audio';
+import { getPlaymat } from './ui/playmat';
 import { OnlineSession, type Status } from './net/online';
 
 interface OnlineGame {
@@ -37,13 +38,13 @@ export function App() {
     setSetup(s);
     // Les cartes des decks importés sont remplacées par leur version à jour.
     const decks: [DeckList, DeckList] = [refreshDeck(s.players[0].deck), refreshDeck(s.players[1].deck)];
-    setGame(createGame({ decks, names: [s.players[0].name, s.players[1].name], seed: randomSeed(), firstPlayer: Math.random() < 0.5 ? 0 : 1 }));
+    setGame(createGame({ decks, names: [s.players[0].name, s.players[1].name], seed: randomSeed(), firstPlayer: Math.random() < 0.5 ? 0 : 1, mats: [getPlaymat(), getPlaymat()] }));
   };
 
   const goOnline = (request: OnlineRequest) => {
     session.current?.close();
     setOnline({ request, status: { kind: 'connecting' }, state: null, seat: request.mode === 'host' ? 0 : 1, notice: null });
-    const me = { name: request.name, deck: refreshDeck(request.deck) };
+    const me = { name: request.name, deck: refreshDeck(request.deck), mat: getPlaymat() };
     const callbacks = {
       status: (status: Status) => setOnline(o => (o ? { ...o, status, notice: status.kind === 'closed' && o.state ? status.reason : o.notice } : o)),
       state: (state: GameState, seat: PlayerIndex) => setOnline(o => (o ? { ...o, state, seat } : o)),

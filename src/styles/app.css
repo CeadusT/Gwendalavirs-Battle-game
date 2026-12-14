@@ -1542,3 +1542,8 @@ h2 {
 .mat-choice span { position: absolute; left: 0; right: 0; bottom: 0; padding: 6px 10px; background: linear-gradient(transparent, rgba(0,0,0,.75)); color: #fff; font: 700 15px 'Alegreya Sans', sans-serif; text-align: left; }
 .mat-choice:hover { border-color: rgba(243,220,154,.6); }
 .mat-choice.is-on { border-color: #f3dc9a; box-shadow: 0 0 18px rgba(243,220,154,.7); }
+
+.mat-art--top { top: 0; bottom: 50%; transform: rotate(180deg); }
+.mat-art--top::after { transform: none; }
+
+.verrou-chip { order: -1; margin-top: 4px; padding: 3px 10px; border-radius: 99px; background: #3b2350; border: 1px solid #8a5cc2; color: #f3e9ff; font: 700 13px 'Alegreya Sans', sans-serif; white-space: nowrap; }

@@ -313,7 +313,7 @@ const S: Record<string, CardScript> = {
   'custom-1793229301887': { play: c => { if (c.even) c.hitChosen(2); else if (c.odd) c.gain(2); } }, // Pluie réparatrice
   'custom-1793459547448': { play: c => { const drew = c.s.players[c.me].drewByEffectTurn === c.s.turn; c.upOrDown(); if (drew) c.gain(2); } }, // Onde Apaisante
   'custom-1793556638911': { canPlay: (s, uid) => (faceDownLegends(s, s.cards[uid].owner) - (s.cards[uid].flipped ? 1 : 0) >= 1 ? null : 'Il faut contrôler un autre légendaire face cachée.'), play: c => c.split(3 + 2 * c.board(c.me).filter(u => c.s.cards[u].eternal).length, 99) }, // Maelström
-  'custom-1793563740740': {}, // Braver la tempête (texte « À faire ? » : pas d'effet pour l'instant)
+  'custom-1793563740740': { play: c => { if (c.faceDown(c.opp) > c.faceDown(c.me)) c.hit(c.enemyHero, 2, true); else c.log('Ton adversaire n’a pas plus de légendaires face cachée : pas de blessures.'); } }, // Braver la tempête
   'custom-1796496844966': { // Boule de feu
     play: c => {
       const at5 = c.at(5);
@@ -481,7 +481,7 @@ const S: Record<string, CardScript> = {
   'custom-1791745154991': { cost: (s, uid) => Math.max(1, defOf(s, uid).spire - ownerSpire(s, uid)) }, // Wyrm des Nuées
   'custom-1791997777909': { play: c => { const before = c.s.players[c.me].spireEffectTurn === c.s.turn; c.upOrDown(); if (before) c.damageBonus(1); } }, // Flux d'énergie
   'custom-1793098590843': { abilities: [{ label: 'Sacrifier : 1 blessure', cost: sacrificeSelf, run: c => { c.hitChosen(1); } }] }, // Eclair abrupt
-  'custom-1793227975888': { play: c => { const { dealt } = c.hitChosen(2, ANY_CHAR, 'inflige 2 blessures à quel allié ?'); if (dealt > 2) c.damageBonus(1); } }, // Surcharge Orageuse
+  'custom-1793227975888': { play: c => { const t = c.pickCard('inflige 2 blessures à quel allié redressé ?', { ...ANY_CHAR, test: u => !c.s.cards[u].exhausted }); if (!t) return; const dealt = c.hit({ kind: 'card', uid: t }, 2); if (dealt > 2) c.damageBonus(1); } }, // Surcharge Orageuse
   'custom-1793557585607': { // Catalyseur en surtension (son Ultime le pose sur le terrain, comme toute légendaire permanente)
     abilities: [{ label: 'Prochaine blessure +1', cost: tapSelf, run: c => c.damageBonus(1) }],
   },
@@ -506,19 +506,7 @@ const S: Record<string, CardScript> = {
   'custom-1794089728125': { play: c => { const { dealt } = c.hitChosen(2); if (dealt > 2) c.draw(1); } }, // Écho des étoiles
 
   /* ---------------- Ombre (Violet) ---------------- */
-  'tslich-hero-verrou-v1': { // Ts'lich, maître du verrou (Héros) : quand vous engagez un permanent adverse
-    triggers: {
-      engagedEnemy: {
-        when: (s, x) => x.event.byPlayer === x.owner && s.players[x.owner].heroTriggerTurn !== s.turn && !s.players[x.owner].heroExhausted,
-        run: c => {
-          if (!c.confirm('tu as engagé un permanent adverse : épuiser ton Héros pour créer un Éclaireur Raï ?')) return;
-          c.s.players[c.me].heroExhausted = true;
-          c.s.players[c.me].heroTriggerTurn = c.s.turn;
-          c.token('Éclaireur Raï');
-        },
-      },
-    },
-  },
+  'tslich-hero-verrou-v1': {}, // Ts'lich, maître du verrou : 3 compteurs Verrou à l'adversaire au début de la partie (géré par le moteur)
   'tslich-incarnation-signature-v1': { // Jamais mieux servi que par soi-même
     canPlay: (s, uid) => (faceDownLegends(s, s.cards[uid].owner) - (s.cards[uid].flipped ? 1 : 0) >= 1 ? null : 'Il faut contrôler un autre légendaire face cachée.'),
     play: c => { const def = setCardByName('Ts’lich du Verrou'); if (def) c.copyToken(def); },
@@ -589,7 +577,7 @@ const S: Record<string, CardScript> = {
       if (at4) c.hit(c.enemyHero, attackOf(c.s, uid), true);
     },
   },
-  'custom-1791736219148': { play: c => { const at3 = c.at(3); if (c.confirm('monter d’une Spire ?')) c.spireBy(1); if (at3) c.spireBy(-1, c.opp); } }, // Revanche
+  'custom-1791736219148': { play: c => { const at3 = c.at(3); c.spireBy(1); if (at3) c.spireBy(-1, c.opp); } }, // Revanche
   'custom-1791999265558': { // Mercenaire du chaos
     triggers: {
       attacked: {
@@ -604,14 +592,31 @@ const S: Record<string, CardScript> = {
     },
   },
   'custom-1792611948348': { play: c => c.prevent(c.at(3) ? 3 : 2) }, // Blindage
-  'custom-1792612322268': { play: c => c.hit(c.enemyHero, 2 + c.faceDown(c.opp)) }, // Rage ts'lich
-  'custom-1793132775199': { // Abîmer les Spires
+  'custom-1792612322268': { // Rage ts'lich
     play: c => {
-      const uid = c.pickCard('quelle légendaire adverse (non signature) retourner face cachée ?', { heroes: 'none', side: 'enemy', kind: 'mana', test: u => !c.s.cards[u].flipped && isLegendDef(defOf(c.s, u)) && !/signature/i.test(defOf(c.s, u).subtype) });
-      if (uid) { c.s.cards[uid].flipped = true; c.log(`${c.cardName(uid)} est retournée face cachée.`); c.targetedMana(); }
+      const t = c.pickCard('inflige 2 blessures à un personnage adverse ? (facultatif)', ENEMY_CHAR, true);
+      if (t) c.hit({ kind: 'card', uid: t }, 2);
+      const mine = c.faceDown(c.me), theirs = c.faceDown(c.opp);
+      if (mine > theirs) c.hit(c.enemyHero, mine, true);
     },
   },
-  'custom-1794253543105': { play: c => { c.s.players[c.me].spireLockUntil = untilMyNextTurn(c.s, c.me); c.log('Personne ne peut bouger dans les Spires jusqu’à la fin du tour adverse.'); } }, // Verrou dans les Spires
+  'custom-1793132775199': { // Abîmer les Spires (Réaction) : annule l'effet « ➔ Spire » de la carte adverse
+    canPlay: s => (s.pending?.kind === 'respond' && s.pending.uid && !s.pending.ability && !s.pending.attack ? null : 'Seulement en réaction à une carte adverse.'),
+    play: c => {
+      const pend = c.s.pending;
+      if (pend?.kind !== 'respond' || !pend.uid || !c.s.cards[pend.uid]) return;
+      c.s.cards[pend.uid].noTiersTurn = c.s.turn;
+      c.log(`Les effets « ➔ Spire » de ${c.cardName(pend.uid)} sont annulés.`);
+    },
+  },
+  'custom-1794253543105': { // Verrou dans les Spires (légendaire)
+    play: c => {
+      const p = c.s.players[c.opp];
+      p.verrou = (p.verrou ?? 0) + 3;
+      c.log(`${p.name} gagne 3 compteurs Verrou (${p.verrou}).`);
+      c.hit(c.enemyHero, p.verrou, true);
+    },
+  },
 
   /* ---------------- Nouvelles cartes (Marchombres, Dagues…) ---------------- */
   'ELL-DAG-02': { triggers: daggerSacrificedTrigger }, // Dague Marchombre
@@ -778,7 +783,9 @@ const S: Record<string, CardScript> = {
       },
     },
   },
-  'custom-1796836514234': {}, // Maître Carboist (+1 PV par effet « ➔ Spire N » activé : géré par le moteur)
+  'custom-1796836514234': { // Maître Carboist : quand vous jouez un Dessin bleu, +1 PV
+    triggers: { played: { when: (s, x) => !!x.uid && s.cards[x.uid]?.zone === 'board' && x.event.player === x.owner && !!x.event.defId && categoryOf(s.defs[x.event.defId]) === 'drawing' && s.defs[x.event.defId].color === 'Bleu', run: c => c.gain(1) } },
+  },
   'custom-1796839006910': { play: c => { const at1 = c.at(1); c.draw(2); if (at1) c.untap(c.pickCard('redresser une carte de ton Imagination ?', { heroes: 'none', side: 'mine', kind: 'mana', exhausted: true }, true)); } }, // Classique drawspell
   'custom-1796845887910': {}, // Ewilan, the chosen one (effet géré par le moteur : Dessins Éternels gardés en jeu à la Spire 5)
   'custom-1796846979187': { play: c => { c.s.players[c.me].tripleEternal = true; c.log('L’effet de ton prochain Dessin Éternel sera triplé.'); } }, // Doppelganger
@@ -814,8 +821,8 @@ const S: Record<string, CardScript> = {
       },
     }],
   },
-  'custom-1796926273169': { // Edwin Til' Illan : en attaquant, un Frontalier (+1/+1 en Spire 3)
-    triggers: { attacked: { when: (_s, x) => self(x), run: c => { const [t] = c.token('Frontalier'); if (t && c.s.players[c.me].spire === 3) c.marker(t); } } },
+  'custom-1796926273169': { // Edwin Til' Illan : en attaquant, un Frontalier épuisé (+1/+1 en Spire 3)
+    triggers: { attacked: { when: (_s, x) => self(x), run: c => { const [t] = c.token('Frontalier'); if (!t) return; c.s.cards[t].exhausted = true; if (c.s.players[c.me].spire === 3) c.marker(t); } } },
   },
   'custom-1796926822466': { // Ellana Caldin
     noRiposte: true,

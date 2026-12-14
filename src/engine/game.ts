@@ -160,6 +160,8 @@ export interface NewGameOptions {
   names: [string, string];
   seed: number;
   firstPlayer?: PlayerIndex;
+  /** Tapis de jeu de chaque joueur. */
+  mats?: [string | null, string | null];
 }
 
 /** Carte de mana de remplacement quand un deck a moins de 3 légendaires. */
@@ -168,7 +170,7 @@ const MANA_PLACEHOLDER: CardDef = {
   attack: 0, health: 0, showAttack: false, showHealth: false, showSpire: false, fullArt: false, unique: false, reaction: null,
 };
 
-export function createGame({ decks, names, seed, firstPlayer = 0 }: NewGameOptions): GameState {
+export function createGame({ decks, names, seed, firstPlayer = 0, mats }: NewGameOptions): GameState {
   const defs: Record<string, CardDef> = {};
   const cards: GameState['cards'] = {};
   let rng = seed >>> 0;
@@ -219,6 +221,9 @@ export function createGame({ decks, names, seed, firstPlayer = 0 }: NewGameOptio
     turn: 0, active: firstPlayer, firstPlayer, phase: 'mulligan', mulliganPlayer: firstPlayer, pending: null, queue: [], resolving: null, winner: null,
     players, cards, defs, rng, log: [],
   };
+  if (mats) state.players.forEach((p, i) => { p.playmat = mats[i] ?? null; });
+  // Ts'lich, maître du verrou : l'adversaire commence avec 3 compteurs Verrou.
+  state.players.forEach((_, i) => { if (heroDefOf(state, i as PlayerIndex)?.id === 'tslich-hero-verrou-v1') state.players[other(i as PlayerIndex)].verrou = 3; });
   log(state, null, 'info', `La partie commence. ${players[firstPlayer].name} joue en premier.`);
   drawCards(state, firstPlayer, RULES.startingHand[0]);
   drawCards(state, other(firstPlayer), RULES.startingHand[1]);
@@ -286,7 +291,6 @@ function applyRaw(previous: GameState, action: Action): ActionResult {
       if ([...plainText(def.text).matchAll(/➔\s*Spires?\s+(\d)/gi)].some(m => Number(m[1]) === player.spire)) {
         for (const u of [...player.board]) {
           if (!state.cards[u]) continue;
-          if (/carboist/i.test(defOf(state, u).name) && player.spire <= 2) healHero(state, card.owner, 1);
           if (defOf(state, u).id === 'custom-1796923377663' && state.cards[u].exhausted) {
             state.cards[u].exhausted = false;
             state.cards[u].noAttackTurn = state.turn;

@@ -14,7 +14,7 @@ const PREFIX = 'gwendalavirs-battle-';
 const ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 
 export type Message =
-  | { t: 'hello'; name: string; deck: DeckList; version: number }
+  | { t: 'hello'; name: string; deck: DeckList; version: number; mat?: string | null }
   | { t: 'state'; state: GameState; seat: PlayerIndex }
   | { t: 'action'; action: Action }
   | { t: 'error'; error: string }
@@ -75,8 +75,8 @@ export class OnlineSession {
   private peer: Peer | null = null;
   private conn: DataConnection | null = null;
   private cb: OnlineCallbacks;
-  private me: { name: string; deck: DeckList };
-  private guest: { name: string; deck: DeckList } | null = null;
+  private me: { name: string; deck: DeckList; mat?: string | null };
+  private guest: { name: string; deck: DeckList; mat?: string | null } | null = null;
   private closed = false;
   private lastSeen = 0;
   private watchdog = 0;
@@ -84,20 +84,20 @@ export class OnlineSession {
   /** Hôte : état de référence de la partie. */
   state: GameState | null = null;
 
-  private constructor(role: 'host' | 'guest', me: { name: string; deck: DeckList }, cb: OnlineCallbacks) {
+  private constructor(role: 'host' | 'guest', me: { name: string; deck: DeckList; mat?: string | null }, cb: OnlineCallbacks) {
     this.role = role;
     this.me = me;
     this.cb = cb;
   }
 
   /** Héberge une partie : renvoie la session, le code arrive par status('waiting'). */
-  static host(me: { name: string; deck: DeckList }, cb: OnlineCallbacks, tries = 4): OnlineSession {
+  static host(me: { name: string; deck: DeckList; mat?: string | null }, cb: OnlineCallbacks, tries = 4): OnlineSession {
     const s = new OnlineSession('host', me, cb);
     s.openHost(tries);
     return s;
   }
 
-  static join(code: string, me: { name: string; deck: DeckList }, cb: OnlineCallbacks): OnlineSession {
+  static join(code: string, me: { name: string; deck: DeckList; mat?: string | null }, cb: OnlineCallbacks): OnlineSession {
     const s = new OnlineSession('guest', me, cb);
     s.openGuest(normalizeCode(code));
     return s;
@@ -148,7 +148,7 @@ export class OnlineSession {
         this.send({ t: 'ping' });
         if (Date.now() - this.lastSeen > 15000) this.fail(this.role === 'host' ? 'Connexion perdue avec ton adversaire.' : 'Connexion perdue avec l’hôte.');
       }, 3000);
-      if (this.role === 'guest') this.send({ t: 'hello', name: this.me.name, deck: stripDeck(this.me.deck), version: PROTOCOL });
+      if (this.role === 'guest') this.send({ t: 'hello', name: this.me.name, deck: stripDeck(this.me.deck), version: PROTOCOL, mat: this.me.mat ?? null });
     });
     conn.on('data', data => this.receive(data as Message));
     conn.on('close', () => this.fail(this.role === 'host' ? 'Ton adversaire a quitté la partie.' : 'L’hôte a quitté la partie.'));
@@ -166,7 +166,7 @@ export class OnlineSession {
     if (this.role === 'host') {
       if (m.t === 'hello') {
         if (m.version !== PROTOCOL) { this.send({ t: 'error', error: 'Versions du jeu différentes : mettez-vous tous les deux à jour.' }); return; }
-        this.guest = { name: m.name || 'Invité', deck: m.deck };
+        this.guest = { name: m.name || 'Invité', deck: m.deck, mat: typeof m.mat === 'string' ? m.mat : null };
         this.newGame();
       } else if (m.t === 'action' && this.state) {
         if (actorOf(this.state, m.action) !== 1) { this.send({ t: 'error', error: 'Ce n’est pas à toi de jouer.' }); return; }
@@ -185,7 +185,7 @@ export class OnlineSession {
   newGame() {
     if (this.role !== 'host' || !this.guest) return;
     const decks: [DeckList, DeckList] = [this.me.deck, this.guest.deck];
-    const state = createGame({ decks, names: [this.me.name, this.guest.name], seed: randomSeed(), firstPlayer: Math.random() < 0.5 ? 0 : 1 });
+    const state = createGame({ decks, names: [this.me.name, this.guest.name], seed: randomSeed(), firstPlayer: Math.random() < 0.5 ? 0 : 1, mats: [this.me.mat ?? null, this.guest.mat ?? null] });
     this.cb.status({ kind: 'playing' });
     this.update(state);
   }

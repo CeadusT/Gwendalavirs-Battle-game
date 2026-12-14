@@ -11,7 +11,7 @@ import { isQuick, plainText } from '../engine/keywords';
 import { quickPlayable } from '../engine/effects';
 import { canRiposte } from '../engine/game';
 import { SettingsTab } from './audio';
-import { getPlaymat, playmatUrl } from './playmat';
+import { playmatUrl } from './playmat';
 import { LogPanel, chipsFor, combatPreview, keywordsOf, shortReason, spireTiersOf } from './gameUx';
 import { CardBack, CardView, type CardStats } from './CardView';
 import { ContextMenu, type MenuItem } from './ContextMenu';
@@ -112,8 +112,7 @@ export function GameScreen({ initial, hotseat: localHotseat, onRematch, onQuit, 
   const [quake, setQuake] = useState(false);
   // « Voir le plateau » : cache les fenêtres (choix, réaction, interception…) pour regarder le jeu.
   const [peek, setPeek] = useState(false);
-  // Tapis de jeu choisi dans le menu (ta moitié du plateau).
-  const [matUrl] = useState(() => playmatUrl(getPlaymat()));
+
   const [shaking, setShaking] = useState<Set<string>>(new Set());
   const stageRef = useRef<HTMLDivElement>(null);
   const rects = useRef<Map<string, Point>>(new Map());
@@ -555,6 +554,7 @@ export function GameScreen({ initial, hotseat: localHotseat, onRematch, onQuit, 
         {/* Spire */}
         <div className="spire" style={{ top: POS.spire[pos] }}>
           <h5>{mine ? 'Ta Spire' : 'Spire adverse'}</h5>
+          {(p.verrou ?? 0) > 0 && <div className="verrou-chip" title="Compteurs Verrou : chaque montée de Spire en retire un à la place">🔒 Verrou × {p.verrou}</div>}
           {Array.from({ length: RULES.spireMax - RULES.spireMin + 1 }, (_, i) => i + RULES.spireMin).map(i => (
             <div key={i} className={`spire-cell${i === p.spire ? ' is-now' : ''}${tierHint && hover?.owner === player && tierHint.has(i) ? ' is-hint' : ''}`}>
             {i === p.spire && <span className="spire-arrow" aria-label="Spire actuelle">▶</span>}
@@ -738,7 +738,9 @@ export function GameScreen({ initial, hotseat: localHotseat, onRematch, onQuit, 
     <div className={`game${peek ? ' is-peek' : ''}`} onClick={() => setMenu(null)}>
       <div className={`stage${quake ? ' is-quake' : ''}`} ref={stageRef} style={{ '--scale': scale } as CSSProperties}>
         <div className="table"><div className="mat">
-          {matUrl && <div className="mat-art" style={{ backgroundImage: `url("${matUrl}")` }} />}
+          {/* Tapis de jeu : le tien en bas, celui de l'adversaire en haut. */}
+          {playmatUrl(state.players[top].playmat ?? null) && <div className="mat-art mat-art--top" style={{ backgroundImage: `url("${playmatUrl(state.players[top].playmat ?? null)}")` }} />}
+          {playmatUrl(state.players[viewer].playmat ?? null) && <div className="mat-art" style={{ backgroundImage: `url("${playmatUrl(state.players[viewer].playmat ?? null)}")` }} />}
           <div className="mat-mid" />
         </div></div>
 
