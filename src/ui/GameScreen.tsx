@@ -10,6 +10,7 @@ import { categoryOf } from '../engine/core';
 import { isQuick, plainText } from '../engine/keywords';
 import { quickPlayable } from '../engine/effects';
 import { canRiposte } from '../engine/game';
+import { SettingsTab } from './audio';
 import { LogPanel, chipsFor, combatPreview, keywordsOf, shortReason, spireTiersOf } from './gameUx';
 import { CardBack, CardView, type CardStats } from './CardView';
 import { ContextMenu, type MenuItem } from './ContextMenu';
@@ -64,6 +65,9 @@ const SHOW_LABEL: Record<PlayedEntry['how'], string> = { card: 'joue', ultimate:
 type Hover = { def: CardDef; stats?: CardStats; note?: string; owner?: PlayerIndex } | null;
 /** Bouclier qui éclate quand des blessures sont réduites ou bloquées. */
 interface Block { id: number; x: number; y: number; from: number; to: number; why: string }
+/** Animation d'une carte jouée : son élément, et une onde de choc pour un Ultime ou un personnage unique. */
+interface PlayFx { id: number; x: number; y: number; el: string; wave: boolean }
+const ELEMENT_FX: Record<string, string> = { Jaune: 'foudre', Bleu: 'eau', Rouge: 'feu', Violet: 'ombre', Vert: 'vent', Marron: 'terre' };
 
 export function GameScreen({ initial, hotseat: localHotseat, onRematch, onQuit, online }: Props) {
   const [history, setHistory] = useState<GameState[]>([initial]);
@@ -98,6 +102,7 @@ export function GameScreen({ initial, hotseat: localHotseat, onRematch, onQuit, 
   const [aimed, setAimed] = useState<string | null>(null);
   const [hits, setHits] = useState<Hit[]>([]);
   const [blocks, setBlocks] = useState<Block[]>([]);
+  const [playFx, setPlayFx] = useState<PlayFx[]>([]);
   // Perso (ou Héros) survolé prêt à attaquer : ses cibles s'affichent avant même de le sélectionner.
   const [attackHover, setAttackHover] = useState<string | null>(null);
   // Cartes de la ligne de journal survolée.
@@ -164,6 +169,23 @@ export function GameScreen({ initial, hotseat: localHotseat, onRematch, onQuit, 
     const fresh = played.filter(e => e.n > lastPlayed.current);
     lastPlayed.current = played[played.length - 1]?.n ?? 0;
     if (!fresh.length) return;
+    // Animations : élément de la carte, onde de choc pour un Ultime ou un personnage unique.
+    const fx: PlayFx[] = [];
+    for (const e of fresh) {
+      if (e.how !== 'card' && e.how !== 'ultimate') continue;
+      const def = state.defs[e.defId];
+      if (!def) continue;
+      const onBoard = [...state.players[e.player].board].reverse().find(u => state.cards[u]?.defId === e.defId);
+      const at = (onBoard && rects.current.get(onBoard)) || { x: 960, y: 541 };
+      const wave = e.how === 'ultimate' || (def.unique && categoryOf(def) === 'ally');
+      const el = ELEMENT_FX[def.color] ?? '';
+      if (el || wave) fx.push({ id: ++hitCounter, x: at.x, y: at.y, el, wave });
+    }
+    if (fx.length) {
+      setPlayFx(f => [...f, ...fx]);
+      const ids = new Set(fx.map(f => f.id));
+      window.setTimeout(() => setPlayFx(f => f.filter(x => !ids.has(x.id))), 1800);
+    }
     const last = fresh[fresh.length - 1];
     setShowcase(last);
     const t = window.setTimeout(() => setShowcase(null), last.player === viewer ? 1300 : 2600);
@@ -753,7 +775,7 @@ export function GameScreen({ initial, hotseat: localHotseat, onRematch, onQuit, 
         <div className="topBtns">
           <button onClick={() => setShowHistory(h => !h)} title="Journal détaillé de la partie">Journal</button>
           {!online && <button onClick={undo} title="Annuler la dernière action (Ctrl+Z)">Annuler</button>}
-          <button onClick={onQuit}>Quitter</button>
+          <SettingsTab onQuit={onQuit} />
         </div>
 
         {hint && <div className="hint">{hint}</div>}
@@ -871,6 +893,12 @@ export function GameScreen({ initial, hotseat: localHotseat, onRematch, onQuit, 
             <div className="block-ring" />
             <div className="block-num">{b.to === 0 ? 'BLOQUÉ' : <><s>{b.from}</s> → {b.to}</>}</div>
             <div className="block-why">{b.why}</div>
+          </div>
+        ))}
+        {playFx.map(f => (
+          <div key={f.id} className="play-fx" style={{ left: f.x, top: f.y }}>
+            {f.wave && <><div className="shockwave" /><div className="shockwave shockwave--2" /></>}
+            {f.el && <ElementFx el={f.el} />}
           </div>
         ))}
         {banner && <div key={banner.key} className="turn-banner"><b>{banner.title}</b><span>{banner.sub}</span></div>}
@@ -1047,4 +1075,45 @@ function AttackArrow({ from, to }: { from: Point; to: Point }) {
       <polygon points={`${to.x},${to.y} ${wing(1)} ${back.x},${back.y} ${wing(-1)}`} className="aim-head" />
     </svg>
   );
+}
+
+/** Petite animation d'élément (éclair, goutte, feu, voile d'ombre, vent, roche), dessinée en SVG. */
+function ElementFx({ el }: { el: string }) {
+  const n = [0, 1, 2, 3, 4, 5];
+  if (el === 'foudre') return (
+    <svg className="el-fx el-foudre" viewBox="-100 -100 200 200" width={260} height={260}>
+      <circle r={60} className="el-flash" />
+      {[-40, 0, 38].map((dx, i) => <path key={i} className="bolt" style={{ animationDelay: `${i * 90}ms` }} d={`M${dx},-95 l-14,48 h18 l-22,52 h16 l-26,60 l52,-72 h-18 l20,-44 h-16 z`} />)}
+    </svg>
+  );
+  if (el === 'eau') return (
+    <svg className="el-fx el-eau" viewBox="-100 -100 200 200" width={260} height={260}>
+      {[0, 1, 2].map(i => <circle key={i} r={20} className="ripple" style={{ animationDelay: `${300 + i * 180}ms` }} />)}
+      {n.map(i => <path key={i} className="drop" style={{ animationDelay: `${i * 70}ms`, transform: `translate(${(i - 2.5) * 26}px, -90px)` }} d="M0,-12 C6,-2 9,4 9,8 a9,9 0 0 1 -18,0 C-9,4 -6,-2 0,-12Z" />)}
+    </svg>
+  );
+  if (el === 'feu') return (
+    <svg className="el-fx el-feu" viewBox="-100 -100 200 200" width={260} height={260}>
+      {n.map(i => <path key={i} className="flame" style={{ animationDelay: `${i * 80}ms`, transform: `translate(${(i - 2.5) * 22}px, 40px) scale(${1.4 - Math.abs(i - 2.5) * 0.25})` }} d="M0,-46 C10,-28 22,-18 22,0 a22,22 0 0 1 -44,0 C-22,-18 -6,-26 0,-46Z" />)}
+    </svg>
+  );
+  if (el === 'ombre') return (
+    <svg className="el-fx el-ombre" viewBox="-100 -100 200 200" width={300} height={300}>
+      <defs><radialGradient id="veil"><stop offset="0" stopColor="#0b0710" stopOpacity=".95" /><stop offset=".6" stopColor="#2a1640" stopOpacity=".7" /><stop offset="1" stopColor="#2a1640" stopOpacity="0" /></radialGradient></defs>
+      <circle r={95} fill="url(#veil)" className="veil" />
+      {[0, 1, 2].map(i => <path key={i} className="wisp" style={{ animationDelay: `${i * 120}ms`, transform: `rotate(${i * 120}deg)` }} d="M0,0 C30,-20 40,-60 10,-90" />)}
+    </svg>
+  );
+  if (el === 'vent') return (
+    <svg className="el-fx el-vent" viewBox="-100 -100 200 200" width={280} height={280}>
+      {[-40, -10, 20, 50].map((y, i) => <path key={i} className="gust" style={{ animationDelay: `${i * 90}ms` }} d={`M-90,${y} C-40,${y - 20} 0,${y + 20} 50,${y} a14,14 0 1 0 -10,-24`} />)}
+    </svg>
+  );
+  if (el === 'terre') return (
+    <svg className="el-fx el-terre" viewBox="-100 -100 200 200" width={260} height={260}>
+      {n.map(i => <polygon key={i} className="rock" style={{ animationDelay: `${i * 60}ms`, ['--rx' as string]: `${(i - 2.5) * 34}px`, ['--rr' as string]: `${(i % 2 ? 1 : -1) * (40 + i * 20)}deg` } as React.CSSProperties} points="-14,-6 -4,-16 12,-12 16,4 4,16 -12,10" />)}
+      <ellipse cx={0} cy={60} rx={70} ry={10} className="dust" />
+    </svg>
+  );
+  return null;
 }

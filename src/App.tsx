@@ -10,6 +10,7 @@ import { loadImportedDecks, saveImportedDecks } from './data/deckStore';
 import { DEMO_DECKS } from './data/demoDecks';
 import { refreshDeck } from './data/pool';
 import { DeckLibrary } from './ui/DeckLibrary';
+import { SettingsTab, playTrack } from './ui/audio';
 import { OnlineSession, type Status } from './net/online';
 
 interface OnlineGame {
@@ -64,6 +65,10 @@ export function App() {
     window.addEventListener('beforeunload', bye);
     return () => { window.removeEventListener('beforeunload', bye); bye(); };
   }, []);
+  // Musique : Neutral pendant une partie, Lobby partout ailleurs.
+  const inGame = !!(online ? online.state : setup && game);
+  useEffect(() => { playTrack(inGame ? 'neutral' : 'lobby'); }, [inGame]);
+
   useEffect(() => {
     if (!toast) return;
     const t = window.setTimeout(() => setToast(null), 2600);
@@ -107,6 +112,6 @@ export function App() {
     );
   }
 
-  if (!setup || !game) return <Menu key={menuKey} initial={setup} onStart={start} onOnline={goOnline} onEditDeck={setEditing} onLibrary={() => setLibrary(true)} />;
+  if (!setup || !game) return <><Menu key={menuKey} initial={setup} onStart={start} onOnline={goOnline} onEditDeck={setEditing} onLibrary={() => setLibrary(true)} /><div className="app-settings"><SettingsTab /></div></>;
   return <GameScreen key={game.rng + ':' + game.players[0].name} initial={game} hotseat={setup.hotseat} onRematch={() => start(setup)} onQuit={() => setGame(null)} />;
 }
