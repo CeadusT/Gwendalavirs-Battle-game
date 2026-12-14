@@ -36,6 +36,8 @@ export interface CardScript {
   power?: { cost: number; label: string; tap?: boolean; run: (c: Ctx) => void };
   /** Ses attaques ne sont pas ripostées (Ellana Caldin). */
   noRiposte?: boolean;
+  /** Légendaire qui se pose elle-même sur le terrain dans son Ultime (Jamais sans mes lames). */
+  placesItself?: boolean;
   /** Ellana Caldin : ciblée par un Dessin adverse, peut remonter en main. */
   dodgeWhenTargeted?: boolean;
   /** « Lorsque j'attaque » appliqué tout de suite, AVANT les blessures du combat (Pince des Mers). */
@@ -88,10 +90,23 @@ const tapSelf: Ability['cost'] = { tap: true };
 
 /** Une Dague : le sous-type ou le nom « Dague… » (jeton Dague, Dague Marchombre, Dessin Dague). */
 const isDagger = (s: GameState, uid: string) => /dague/i.test(defOf(s, uid).subtype) || /^dague\b/i.test(defOf(s, uid).name.trim());
-const daggerCount = (s: GameState, p: PlayerIndex) => s.players[p].board.filter(u => isDagger(s, u)).length;
+/** Jamais sans mes lames (sa copie en jeu) : elle garde les Dagues en marqueurs. */
+const JSML = 'custom-1796681086878';
+const lamesHolder = (s: GameState, p: PlayerIndex) => s.players[p].board.find(u => defOf(s, u).id.startsWith(JSML));
+const daggerCount = (s: GameState, p: PlayerIndex) => {
+  const holder = lamesHolder(s, p);
+  return s.players[p].board.filter(u => isDagger(s, u)).length + (holder ? s.cards[holder].daggerStock ?? 0 : 0);
+};
 
-/** « Créez un jeton Dague ». */
+/** « Créez un jeton Dague » (un marqueur sur Jamais sans mes lames si elle est en jeu). */
 function createDagger(c: Ctx) {
+  const holder = lamesHolder(c.s, c.me);
+  if (holder) {
+    const card = c.s.cards[holder];
+    card.daggerStock = (card.daggerStock ?? 0) + 1;
+    c.log(`Une Dague rejoint Jamais sans mes lames (${card.daggerStock} Dague${card.daggerStock > 1 ? 's' : ''}).`);
+    return;
+  }
   createToken(c.s, c.me, setCardById('custom-1793565190212') ?? tokenDef('Dague'));
 }
 
@@ -105,7 +120,7 @@ function finesse(c: Ctx, n: number) {
 }
 
 const pickDagger = (c: Ctx, prompt: string, optional = false) =>
-  c.pickCard(prompt, { heroes: 'none', side: 'mine', kind: 'permanent', test: u => isDagger(c.s, u) }, optional);
+  c.pickCard(prompt, { heroes: 'none', side: 'mine', kind: 'permanent', test: u => isDagger(c.s, u) || (defOf(c.s, u).id.startsWith(JSML) && (c.s.cards[u].daggerStock ?? 0) > 0) }, optional);
 
 /** Blessures d'une Dague sacrifiée : 2 (mot-clé Dague) ; l'ancien Dessin Dague garde 1, +2 par Dague déjà sacrifiée ce tour. */
 function daggerDamage(c: Ctx, defText: string): number {
@@ -120,7 +135,8 @@ function daggerStrike(c: Ctx, amount: number, opts: { tiers?: boolean; drawOnKil
   const s = c.s;
   const p = s.players[c.me];
   const any = p.daggersAnyTurn === s.turn;
-  const target = c.pick(`la Dague sacrifiée inflige ${amount} blessure${amount > 1 ? 's' : ''} à quelle cible ?`, { kind: 'ally', test: u => any || s.cards[u].exhausted });
+  // Une Dague ne peut pas viser un personnage Inciblable (Chuchoteur…).
+  const target = c.pick(`la Dague sacrifiée inflige ${amount} blessure${amount > 1 ? 's' : ''} à quelle cible ?`, { kind: 'ally', test: u => (any || s.cards[u].exhausted) && !hasKeyword(s, u, 'Inciblable') });
   if (!target) return;
   const victim = target.kind === 'card' && isAlly(s, target.uid) ? target.uid : null;
   const enemyVictim = !!victim && s.cards[victim].owner === c.opp;
@@ -136,12 +152,31 @@ function daggerStrike(c: Ctx, amount: number, opts: { tiers?: boolean; drawOnKil
 function sacrificeDagger(c: Ctx, uid: string, bonus = 0, opts: { drawOnKill?: boolean } = {}) {
   const s = c.s;
   const def = defOf(s, uid);
+  // Une Dague gardée sur Jamais sans mes lames : on consomme un marqueur.
+  if (def.id.startsWith(JSML)) {
+    const card = s.cards[uid];
+    if (!card || !(card.daggerStock ?? 0)) return;
+    card.daggerStock! -= 1;
+    s.players[c.me].sacrificedTurn = s.turn;
+    recordPlayed(s, c.me, card.defId, 'sacrifice', `Dague · ${2 + bonus} blessures`);
+    c.log(`Jamais sans mes lames : une Dague est utilisée (reste ${card.daggerStock}).`);
+    daggerStrike(c, 2 + bonus, { drawOnKill: opts.drawOnKill });
+    return;
+  }
   const amount = daggerDamage(c, def.text) + bonus;
   if (!/dague\s*\(/i.test(plainText(def.text))) s.players[c.me].daggersCount += 1;
   const tiers = /spire\s+paire/i.test(plainText(def.text));
   recordPlayed(s, c.me, s.cards[uid].defId, 'sacrifice', `${amount} blessure${amount > 1 ? 's' : ''}`);
   c.destroy(uid);
+  s.players[c.me].sacrificedTurn = s.turn;
   daggerStrike(c, amount, { tiers, drawOnKill: opts.drawOnKill });
+}
+
+/** Sacrifier un de ses permanents : une Dague fait ses blessures, le reste est détruit. */
+function sacrificePermanent(c: Ctx, uid: string) {
+  if (isDagger(c.s, uid) || (defOf(c.s, uid).id.startsWith(JSML) && (c.s.cards[uid].daggerStock ?? 0) > 0 && c.confirm('utiliser une Dague de Jamais sans mes lames plutôt que la carte ?'))) return sacrificeDagger(c, uid);
+  c.destroy(uid);
+  c.s.players[c.me].sacrificedTurn = c.s.turn;
 }
 
 /** Une Dague sacrifiée hors d'un effet (elle devait remonter en main) : ses blessures. */
@@ -356,7 +391,7 @@ const S: Record<string, CardScript> = {
       if (uid) c.playFree(uid);
     },
   },
-  'custom-1794089058396': { triggers: { played: { when: (_s, x) => isMine(x.owner)(x) && (x.event.amount ?? 0) >= 2 && x.event.uid !== x.uid, run: c => c.marker(c.uid) } } }, // Enjôleuse d'Hulm Géante
+  'custom-1794089058396': { triggers: { played: { when: (s, x) => isMine(x.owner)(x) && Math.max(x.event.amount ?? 0, x.event.defId ? s.defs[x.event.defId]?.spire ?? 0 : 0) >= 2 && x.event.uid !== x.uid, run: c => c.marker(c.uid) } } }, // Enjôleuse d'Hulm Géante (coût de la carte, même réduit : Wyrm des Nuées compte)
   'custom-1794130432812': { play: c => { const uid = c.pickCard('quel allié ? Tu te places sur la Spire égale à son ATK.', MY_CHAR); if (uid) c.spireTo(attackOf(c.s, uid)); } }, // Lien naturel
   'custom-1794253465480': { // Fumigènes (Objet) : permanents inciblables, sacrifié au début de mon prochain tour
     play: c => { c.s.players[c.me].untargetableUntil = untilMyNextTurn(c.s, c.me); c.log('Tes permanents ne peuvent pas être ciblés jusqu’à ton prochain tour.'); },
@@ -538,7 +573,7 @@ const S: Record<string, CardScript> = {
       if (!at1) return;
       const mine = c.pickCard('sacrifie un de tes permanents.', MY_PERM);
       if (!mine) return;
-      c.destroy(mine);
+      sacrificePermanent(c, mine);
       c.destroy(c.pickCard('ton adversaire sacrifie un de ses personnages.', { ...ENEMY_CHAR, test: () => true }, false, c.opp));
     },
   },
@@ -627,7 +662,21 @@ const S: Record<string, CardScript> = {
   'custom-1796680390508': { // Assassinat parfait
     play: c => { const uid = c.pickCard('détruire quel personnage adverse ?', ENEMY_CHAR); if (!uid) return; const hp = healthOf(c.s, uid) + c.s.cards[uid].damage; c.destroy(uid); c.hit(c.enemyHero, hp, true); },
   },
-  'custom-1796681086878': { daggersFree: true }, // Jamais sans mes lames : les jetons Dague ne prennent pas d'emplacement
+  'custom-1796681086878': { // Jamais sans mes lames : les Dagues deviennent des marqueurs sur la carte
+    placesItself: true,
+    ultimate: c => {
+      const s = c.s;
+      const p = s.players[c.me];
+      const daggers = p.board.filter(u => isDagger(s, u) && s.cards[u].token);
+      p.board = p.board.filter(u => !daggers.includes(u));
+      for (const u of daggers) delete s.cards[u];
+      const def = s.defs[c.ref.defId ?? ''];
+      const holder = def ? createToken(s, c.me, { ...def, id: `${def.id}-copie` }) : null;
+      if (!holder) return c.log('Terrain plein : Jamais sans mes lames n’est pas posée.');
+      s.cards[holder].daggerStock = daggers.length;
+      c.log(`Jamais sans mes lames arrive en jeu avec ${daggers.length} Dague${daggers.length > 1 ? 's' : ''} en marqueurs.`);
+    },
+  },
   'custom-1796571917269': { abilities: [{ label: 'Détruire un objet non légendaire, puis me sacrifier', cost: tapSelf, run: c => { c.destroy(c.pickCard('détruire quel objet non légendaire ?', { heroes: 'none', kind: 'object', nonLegend: true })); if (c.uid) c.destroy(c.uid); } }] }, // Marchand Malhonnête
   'custom-1796573889805': { // Blocage précis
     play: c => { const odd = c.odd; c.prevent(2); if (odd && c.ref.defId) c.s.players[c.me].blocage = { turn: c.s.turn, defId: c.ref.defId }; },

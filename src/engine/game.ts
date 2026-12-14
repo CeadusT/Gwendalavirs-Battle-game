@@ -481,7 +481,7 @@ function applyRaw(previous: GameState, action: Action): ActionResult {
       if (scriptOf(ultDef)?.attachToHero) {
         // Sabre d'Edwin : il s'attache au Héros (affiché sous lui) au lieu d'aller sur le terrain.
         p.heroAttached = [...(p.heroAttached ?? []), card.defId];
-      } else if (cat === 'object' || (cat === 'ally' && ultDef.health > 0)) {
+      } else if (!scriptOf(ultDef)?.placesItself && (cat === 'object' || (cat === 'ally' && ultDef.health > 0))) {
         createToken(state, card.owner, { ...ultDef, id: `${ultDef.id}-copie` }, cardKeywords(ultDef, spire));
       }
       pushEffect(state, { kind: 'ultimate', player: card.owner, uid: action.uid, defId: card.defId, spire });

@@ -54,6 +54,7 @@ export function chipsFor(state: GameState, uid: string): { label: string; tone: 
   const hp = temp.reduce((n, m) => n + (m.hp ?? 0), 0);
   if (atk) chips.push({ label: `${atk > 0 ? '+' : ''}${atk} ATK`, tone: atk > 0 ? 'up' : 'down', title: 'Jusqu’à la fin du tour' });
   if (hp) chips.push({ label: `${hp > 0 ? '+' : ''}${hp} PV`, tone: hp > 0 ? 'up' : 'down', title: 'Jusqu’à la fin du tour' });
+  if ((card.daggerStock ?? 0) > 0 || def.id.startsWith('custom-1796681086878')) chips.push({ label: `🗡 ${card.daggerStock ?? 0} Dague${(card.daggerStock ?? 0) > 1 ? 's' : ''}`, tone: 'info', title: 'Dagues gardées en marqueurs' });
   if (card.counters > 0) chips.push({ label: `+${card.counters}/+${card.counters}`, tone: 'up', title: 'Marqueurs +1/+1' });
   if (card.furtifTurn === state.turn) chips.push({ label: 'Furtif', tone: 'info', title: 'Seul un perso Furtif peut l’attaquer ce tour-ci' });
   if (card.skipUntap) chips.push({ label: 'Bloqué', tone: 'down', title: 'Ne se redressera pas au début du prochain tour de son propriétaire' });

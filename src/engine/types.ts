@@ -54,7 +54,8 @@ export interface CardInstance {
   token: boolean;         // jeton : disparaît quand il quitte le terrain
   noAttackTurn: number;   // ne peut pas attaquer pendant ce tour
   noAbilityTurn?: number; // ne peut pas utiliser ses capacités pendant ce tour (Gommeur, Prison de lumière)
-  furtifTurn?: number;     // Furtif jusqu'à la fin de ce tour (pouvoir de Salim)
+  furtifTurn?: number;
+  daggerStock?: number;    // Jamais sans mes lames : Dagues gardées en marqueurs sur la carte     // Furtif jusqu'à la fin de ce tour (pouvoir de Salim)
   untapAtEnd: boolean;    // se redresse à la fin du tour (ex. Maniel après un combat gagné)
   onceTurn: number;       // tour où sa capacité « une fois par tour » a servi
   /** Corruption silencieuse : si son propriétaire l'utilise pour la mana, il subit des blessures. */

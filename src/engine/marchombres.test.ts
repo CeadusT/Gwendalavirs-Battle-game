@@ -88,16 +88,30 @@ describe('Dagues', () => {
     expect(s.players[1].heroHealth).toBe(s.players[1].heroMaxHealth - 2);
   });
 
-  it('Jamais sans mes lames : les jetons Dague ne prennent pas d’emplacement', () => {
+  it('Jamais sans mes lames : les Dagues en jeu deviennent des marqueurs, et les nouvelles aussi', () => {
     let s = game([ellana, ellana], [byId('custom-1796681086878')]);
-    for (let i = 0; i < 5; i++) enemyChar(s, 0, 2);
-    s = ultimate(s, 0, 'custom-1796681086878'); // sa copie arrive en jeu : 6 emplacements pris
+    for (let i = 0; i < 4; i++) enemyChar(s, 0, 2);
+    createToken(s, 0, byId(DAGUE)); createToken(s, 0, byId(DAGUE));
     expect(s.players[0].board).toHaveLength(6);
+    s = ultimate(s, 0, 'custom-1796681086878');
+    const holder = s.players[0].board.find(u => defOf(s, u).id.startsWith('custom-1796681086878'))!;
+    expect(s.players[0].board).toHaveLength(5);
+    expect(s.cards[holder].daggerStock).toBe(2);
     s.players[0].heroPowerTurn = 0;
-    s = act(s, { type: 'HERO_POWER', player: 0 }); // Ellana : Finesse 1 → un jeton Dague
+    s = act(s, { type: 'HERO_POWER', player: 0 }); // Finesse 1 : créer → un marqueur de plus
     s = choose(s, 0);
-    expect(s.players[0].board).toHaveLength(7);
+    expect(s.cards[holder].daggerStock).toBe(3);
+    expect(s.players[0].board).toHaveLength(5);
+    // Utiliser une Dague consomme un marqueur et fait 2 blessures.
+    s.players[0].heroPowerTurn = 0;
+    s = act(s, { type: 'HERO_POWER', player: 0 });
+    s = choose(s, 1);
+    s = choose(s, { kind: 'card', uid: holder });
+    s = choose(s, { kind: 'hero', player: 1 });
+    expect(s.cards[holder].daggerStock).toBe(2);
+    expect(s.players[1].heroHealth).toBe(s.players[1].heroMaxHealth - 2);
   });
+
 
   it('pouvoir d’Ellana : 1 volonté, Finesse 1 → un jeton Dague', () => {
     let s = game([ellana, ellana]);
@@ -461,5 +475,43 @@ describe('Furtif', () => {
     s.cards[sneaky].keywords.push('Furtif');
     expect(cannotTargetReason(s, { kind: 'card', uid: foe }, plain)).toMatch(/Furtif/);
     expect(cannotTargetReason(s, { kind: 'card', uid: foe }, sneaky)).toBeNull();
+  });
+});
+
+describe('retours du 14 décembre', () => {
+  it('Pertes Acceptables : sacrifier une Dague déclenche ses blessures', () => {
+    let s = game([ellana, ellana], [byId('custom-1791588836135')]);
+    s.players[0].spire = 1;
+    const d = createToken(s, 0, byId(DAGUE))!;
+    const foe = enemyChar(s, 1, 5);
+    [s] = play(s, 0, 'custom-1791588836135');
+    s = choose(s, { kind: 'card', uid: d });
+    s = choose(s, { kind: 'hero', player: 1 });
+    expect(s.players[1].heroHealth).toBe(s.players[1].heroMaxHealth - 2);
+    if (s.resolving) s = choose(s, { kind: 'card', uid: foe });
+  });
+
+  it('une Dague ne peut pas viser un personnage Inciblable', () => {
+    let s = game([ellana, ellana]);
+    const d = createToken(s, 0, byId(DAGUE))!;
+    const chu = createToken(s, 1, byId('custom-1791733290971'), ['Inciblable'])!;
+    s.cards[chu].exhausted = true;
+    const app = createToken(s, 0, byId('ELL-DAG-03'))!;
+    s.cards[app].enteredOnTurn = 0;
+    s = act(s, { type: 'ABILITY', uid: app, index: 0 });
+    s = choose(s, 1);
+    s = choose(s, { kind: 'card', uid: d });
+    const keys = (s.resolving?.ask.targets ?? []).map(t => (t.kind === 'card' ? t.uid : `h${t.player}`));
+    expect(keys).not.toContain(chu);
+  });
+
+  it('Enjôleuse d’Hulm Géante grandit avec Wyrm des Nuées même à coût réduit', () => {
+    let s = game([ellana, ellana], [byId('custom-1791745154991')]);
+    s.players[0].spire = 4;
+    const enj = createToken(s, 0, byId('custom-1794089058396'))!;
+    const before = attackOf(s, enj);
+    [s] = play(s, 0, 'custom-1791745154991');
+    s = passWhile(s);
+    expect(attackOf(s, enj)).toBe(before + 1);
   });
 });
