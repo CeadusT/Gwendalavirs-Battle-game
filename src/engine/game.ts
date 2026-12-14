@@ -13,7 +13,7 @@ import {
   attackOf, categoryOf, changeSpire, checkDeaths, clampSpire, costOf, dealDamage, defOf, drawCards, emit, enterBoard, hasKeyword, healHero,
   heroAttackOf, heroHasReach, isAlly, isSummoningSick, log, manaAvailable, moveTo, newCardInstance, other, payMana, resetCard, spireLockedFor, endGame,
   destroyCard, weaponsOf, createToken, recordPlayed, boardUsed,
-  hooks, heroDefOf,
+  hooks, heroDefOf, healthOf,
 } from './core';
 import { REPLAY_ETERNAL, abilityReason, answer, canReplayEternal, drive, extraPlayReason, heroPowerOf, pushEffect, putIntoPlay, quickNow, quickPlayable, replayEternalReason, scriptOf } from './effects';
 
@@ -292,7 +292,7 @@ function applyRaw(previous: GameState, action: Action): ActionResult {
         }
       }
       const responding = state.pending?.kind === 'respond' && card.owner === state.pending.defender;
-      log(state, card.owner, 'play', `${player.name} joue ${def.name}${cost ? ` (${cost} volonté)` : ''}, à la Spire ${player.spire}${responding ? ', en réponse' : ''}.`);
+      log(state, card.owner, 'play', `${player.name} joue ${def.name}${cost ? ` (${cost} volonté, reste ${manaAvailable(state, card.owner)})` : ''}, à la Spire ${player.spire}${responding ? ', en réponse' : ''}.`, { refs: [action.uid] });
       record(state, card.owner, card.defId, 'card');
       const before = state.queue.length;
       putIntoPlay(state, action.uid);
@@ -632,12 +632,17 @@ function fight(state: GameState, attacker: Attacker, target: Target) {
   const name = attackerName(state, attacker);
   const power = byHero ? heroAttackOf(state, me) : attackOf(state, attacker);
   const source = byHero ? null : attacker;
+  const atkRef = byHero ? `h${me}` : attacker;
+  const prevDepth = state.logDepth ?? 0;
   if (target.kind === 'hero') {
-    dealDamage(state, target, power, { by: me, source, combat: true, reason: `${name} attaque le Héros de ${state.players[target.player].name}` });
+    log(state, me, 'attack', `⚔ ${name} (${power} ATK) attaque le Héros de ${state.players[target.player].name}.`, { refs: [atkRef, `h${target.player}`] });
+    state.logDepth = prevDepth + 1;
+    dealDamage(state, target, power, { by: me, source, combat: true, reason: name });
   } else {
     const defender = target.uid;
     const riposte = canRiposte(state, defender, attacker);
-    log(state, me, 'attack', `${name} attaque ${defOf(state, defender).name}${riposte ? ', qui réplique' : ''}.`);
+    log(state, me, 'attack', `⚔ ${name} (${power} ATK) attaque ${defOf(state, defender).name} (${attackOf(state, defender)} ATK / ${healthOf(state, defender)} PV)${riposte ? ', qui réplique' : ', sans riposte'}.`, { refs: [atkRef, defender] });
+    state.logDepth = prevDepth + 1;
     let back = riposte ? attackOf(state, defender) : 0;
     dealDamage(state, target, power, { by: me, source, combat: true, reason: name });
     if (riposte) {
@@ -647,6 +652,7 @@ function fight(state: GameState, attacker: Attacker, target: Target) {
       else dealDamage(state, { kind: 'card', uid: attacker }, back, { by: other(me), source: defender, combat: true, reason: `${defOf(state, defender).name} réplique` });
     }
   }
+  state.logDepth = prevDepth;
   // Une arme perd 1 point de durabilité à chaque attaque du Héros.
   if (byHero) for (const uid of weaponsOf(state, me)) if (attackOf(state, uid) > 0) state.cards[uid].damage += 1;
   checkDeaths(state, { attacker, player: me });

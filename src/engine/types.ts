@@ -134,6 +134,12 @@ export interface LogEntry {
   player: PlayerIndex | null;
   kind: LogKind;
   text: string;
+  /** Profondeur : 0 = action du joueur, 1 = son effet, 2 = un déclencheur qui en découle. */
+  depth?: number;
+  /** Cartes ou Héros concernés (uid ou « h0 » / « h1 ») : surbrillance au survol du journal. */
+  refs?: string[];
+  /** Blessures réduites ou bloquées (animation de bouclier). */
+  blocked?: { target: string; from: number; to: number; why: string };
 }
 
 /** Attaquant : une carte du terrain, ou « hero » pour le Héros du joueur actif. */
@@ -227,6 +233,8 @@ export interface GameState {
   defs: Record<string, CardDef>;
   rng: number;              // état du générateur aléatoire (parties rejouables)
   log: LogEntry[];
+  /** Profondeur courante du journal (pendant la résolution d'un effet). */
+  logDepth?: number;
 }
 
 /** Cible d'une attaque ou d'un ajustement manuel. */

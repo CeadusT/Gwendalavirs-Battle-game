@@ -5,7 +5,7 @@
    Les effets des cartes s'y branchent par les « hooks » (voir effects.ts).
    ========================================================================== */
 
-import type { Attacker, CardDef, CardInstance, EffectRef, GameState, LogKind, PlayerIndex, Target, Zone, PlayedEntry } from './types';
+import type { Attacker, CardDef, CardInstance, EffectRef, GameState, LogEntry, LogKind, PlayerIndex, Target, Zone, PlayedEntry } from './types';
 import { HERO_ATTACKER } from './types';
 import { RULES, typeCategory, type Category } from './rules';
 import { grantsHeroReach, isLegendDef, isWeapon, plainText } from './keywords';
@@ -128,8 +128,9 @@ export const untilMyNextTurn = (state: GameState, player: PlayerIndex) => (state
 
 /* ---------- Journal et fin de partie ---------- */
 
-export function log(state: GameState, player: PlayerIndex | null, kind: LogKind, text: string) {
-  state.log.push({ turn: state.turn, player, kind, text });
+export function log(state: GameState, player: PlayerIndex | null, kind: LogKind, text: string, extra: Pick<LogEntry, 'refs' | 'blocked'> = {}) {
+  const depth = state.logDepth ?? 0;
+  state.log.push({ turn: state.turn, player, kind, text, ...(depth ? { depth } : {}), ...extra });
 }
 
 export function checkHeroes(state: GameState) {
@@ -282,15 +283,17 @@ export function dealDamage(state: GameState, target: Target, amount: number, opt
   }
   const owner = target.kind === 'hero' ? target.player : state.cards[target.uid]?.owner;
   if (owner === undefined) return 0;
+  const initial = value;
+  const why: string[] = [];
   if (target.kind === 'card') {
-    if (opts.combat && hasKeyword(state, target.uid, 'Immunité au combat')) value = 0;
-    if (value > 0 && hasKeyword(state, target.uid, 'Robuste')) value -= 1;
+    if (opts.combat && value > 0 && hasKeyword(state, target.uid, 'Immunité au combat')) { value = 0; why.push('Immunité au combat'); }
+    if (value > 0 && hasKeyword(state, target.uid, 'Robuste')) { value -= 1; why.push('Robuste −1'); }
   }
   // Prévention du joueur visé (Mur d'eau, Blindage…).
   const op = state.players[owner];
   // Alarme de Merwyn : ni le Héros ni ses personnages ne subissent de blessures.
   if (value > 0 && (op.immuneUntil ?? 0) >= state.turn) {
-    log(state, owner, 'info', `Alarme de Merwyn : ${value} blessure${value > 1 ? 's' : ''} ignorée${value > 1 ? 's' : ''}.`);
+    why.push('Alarme de Merwyn');
     value = 0;
   }
   if (value > 0 && op.prevent > 0 && op.preventUntil >= state.turn) {
@@ -309,26 +312,41 @@ export function dealDamage(state: GameState, target: Target, amount: number, opt
       state.queue.push({ kind: 'trigger', player: owner, uid: null, defId: op.blocage.defId, spire: op.spire, event: 'prevented', data: { event: { type: 'prevented', player: owner } } });
       op.blocage = null;
     }
-    log(state, owner, 'info', `${prevented} blessure${prevented > 1 ? 's' : ''} prévenue${prevented > 1 ? 's' : ''}.`);
+    why.push(`prévention −${prevented}`);
   }
   const reason = opts.reason ?? 'Blessures';
+  const tKey = target.kind === 'hero' ? `h${target.player}` : target.uid;
+  const tName = target.kind === 'hero' ? `Héros de ${op.name}` : defOf(state, target.uid).name;
   if (target.kind === 'hero') {
     const absorbed = Math.min(op.shields, value);
     op.shields -= absorbed;
     const rest = value - absorbed;
+    if (absorbed) why.push(`bouclier −${absorbed}`);
+    const before = op.heroHealth;
     op.heroHealth -= rest;
     if ((op.minOneTurn ?? 0) === state.turn && op.heroHealth < 1) op.heroHealth = 1; // Aide des rêveurs
     if (rest > 0) emit(state, { type: 'heroDamaged', player: owner, amount: rest, uid: opts.source ?? undefined });
-    const shieldNote = absorbed ? ` (${absorbed} absorbée${absorbed > 1 ? 's' : ''} par les boucliers)` : '';
-    log(state, owner, 'damage', `${reason} : ${value} blessure${value > 1 ? 's' : ''} au Héros de ${op.name}${shieldNote}, reste ${op.heroHealth} PV.`);
+    logDamage(state, owner, reason, tName, tKey, initial, rest, why, `${before} → ${op.heroHealth} PV`, opts.source);
     checkHeroes(state);
   } else {
+    const before = healthOf(state, target.uid);
     state.cards[target.uid].damage += value;
     if ((op.minOneTurn ?? 0) === state.turn && healthOf(state, target.uid) < 1) state.cards[target.uid].damage -= 1 - healthOf(state, target.uid);
-    log(state, owner, 'damage', `${reason} : ${value} blessure${value > 1 ? 's' : ''} à ${defOf(state, target.uid).name}.`);
+    logDamage(state, owner, reason, tName, tKey, initial, value, why, `${before} → ${Math.max(0, healthOf(state, target.uid))} PV`, opts.source);
   }
   if (value > 0 && opts.source) emit(state, { type: 'dealtDamage', player: opts.by ?? owner, uid: opts.source, amount: value, other: target.kind === 'card' ? target.uid : undefined });
   return value;
+}
+
+/** Ligne de journal d'une instance de blessures : prévue → subie, avec les raisons de la réduction. */
+function logDamage(state: GameState, owner: PlayerIndex, reason: string, tName: string, tKey: string, initial: number, final: number, why: string[], hp: string, source?: string | null) {
+  const n = (v: number) => `${v} blessure${v > 1 ? 's' : ''}`;
+  const reduced = why.length && final < initial;
+  const text = reduced
+    ? `${reason} → ${tName} : ${n(initial)} prévues, ${final ? n(final) + ' subie' + (final > 1 ? 's' : '') : 'tout est bloqué'} (${why.join(', ')}) · ${hp}`
+    : `${reason} → ${tName} : ${n(final)} · ${hp}`;
+  const refs = [tKey, ...(source ? [source] : [])];
+  log(state, owner, 'damage', text, reduced ? { refs, blocked: { target: tKey, from: initial, to: final, why: why.join(', ') } } : { refs });
 }
 
 /** Note une carte jouée ou utilisée (historique et mise en avant à l'écran). */

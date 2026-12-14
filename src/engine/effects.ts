@@ -417,12 +417,19 @@ function runRef(state: GameState, ref: EffectRef, answers: Answer[]): { state: G
   const def = ref.defId ? work.defs[ref.defId] : null;
   const script = scriptOf(def);
   const ctx = new Ctx(work, ref, answers);
+  // Journal : les lignes d'un effet sont indentées sous l'action, celles d'un déclencheur un cran plus loin.
+  if (ref.kind === 'trigger' && def) {
+    work.logDepth = 1;
+    log(work, ref.player, 'play', `↳ ${def.name} se déclenche`, ref.uid ? { refs: [ref.uid] } : {});
+    work.logDepth = 2;
+  } else work.logDepth = ref.kind === 'combat' ? 0 : 1;
   try {
     if (ref.kind === 'play' || ref.kind === 'ultimate') (ref.kind === 'ultimate' ? script?.ultimate ?? script?.play : script?.play)?.(ctx);
     else if (ref.kind === 'power') script?.power?.run(ctx);
     else if (ref.kind === 'ability') script?.abilities?.[ref.ability ?? 0]?.run(ctx);
     else if (ref.kind === 'trigger') script?.triggers?.[ref.event as GameEvent['type']]?.run(ctx);
     else if (ref.kind === 'combat') hooks.combat(work, ref.data ?? {});
+    work.logDepth = 0;
     return { state: work };
   } catch (e) {
     // Question : on renvoie l'état tel qu'il est à ce moment (jetons créés, cartes piochées…),

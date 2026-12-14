@@ -7,7 +7,10 @@ import {
 } from '../engine/game';
 import { RULES } from '../engine/rules';
 import { categoryOf } from '../engine/core';
-import { plainText } from '../engine/keywords';
+import { isQuick, plainText } from '../engine/keywords';
+import { quickPlayable } from '../engine/effects';
+import { canRiposte } from '../engine/game';
+import { LogPanel, chipsFor, combatPreview, keywordsOf, shortReason, spireTiersOf } from './gameUx';
 import { CardBack, CardView, type CardStats } from './CardView';
 import { ContextMenu, type MenuItem } from './ContextMenu';
 import { cardPalette } from './cardStyle';
@@ -57,9 +60,10 @@ interface Hit { id: number; x: number; y: number; amount: number; heal: boolean 
 /** Image vide : remplace l'aperçu du navigateur pendant un glisser d'attaque (la flèche suffit). */
 const EMPTY_DRAG_IMAGE = typeof Image !== 'undefined' ? Object.assign(new Image(), { src: 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7' }) : null;
 let hitCounter = 0;
-const HOW_LABEL: Record<PlayedEntry['how'], string> = { card: '', ultimate: 'Ultime · ', power: 'Pouvoir · ', ability: 'Capacité · ', sacrifice: 'Sacrifice · ' };
 const SHOW_LABEL: Record<PlayedEntry['how'], string> = { card: 'joue', ultimate: 'joue l’Ultime', power: 'utilise son pouvoir', ability: 'utilise', sacrifice: 'sacrifie' };
-type Hover = { def: CardDef; stats?: CardStats; note?: string } | null;
+type Hover = { def: CardDef; stats?: CardStats; note?: string; owner?: PlayerIndex } | null;
+/** Bouclier qui éclate quand des blessures sont réduites ou bloquées. */
+interface Block { id: number; x: number; y: number; from: number; to: number; why: string }
 
 export function GameScreen({ initial, hotseat: localHotseat, onRematch, onQuit, online }: Props) {
   const [history, setHistory] = useState<GameState[]>([initial]);
@@ -93,6 +97,13 @@ export function GameScreen({ initial, hotseat: localHotseat, onRematch, onQuit, 
   // Cible survolée pendant une attaque (glisser ou clic) : mise en surbrillance.
   const [aimed, setAimed] = useState<string | null>(null);
   const [hits, setHits] = useState<Hit[]>([]);
+  const [blocks, setBlocks] = useState<Block[]>([]);
+  // Perso (ou Héros) survolé prêt à attaquer : ses cibles s'affichent avant même de le sélectionner.
+  const [attackHover, setAttackHover] = useState<string | null>(null);
+  // Cartes de la ligne de journal survolée.
+  const [logRefs, setLogRefs] = useState<Set<string>>(new Set());
+  const [banner, setBanner] = useState<{ key: number; title: string; sub: string } | null>(null);
+  const [quake, setQuake] = useState(false);
   const [shaking, setShaking] = useState<Set<string>>(new Set());
   const stageRef = useRef<HTMLDivElement>(null);
   const rects = useRef<Map<string, Point>>(new Map());
@@ -150,12 +161,22 @@ export function GameScreen({ initial, hotseat: localHotseat, onRematch, onQuit, 
     const played = state.played ?? [];
     const fresh = played.filter(e => e.n > lastPlayed.current);
     lastPlayed.current = played[played.length - 1]?.n ?? 0;
-    const theirs = fresh.filter(e => e.player !== viewer);
-    if (!theirs.length) return;
-    setShowcase(theirs[theirs.length - 1]);
-    const t = window.setTimeout(() => setShowcase(null), 2600);
+    if (!fresh.length) return;
+    const last = fresh[fresh.length - 1];
+    setShowcase(last);
+    const t = window.setTimeout(() => setShowcase(null), last.player === viewer ? 1300 : 2600);
     return () => window.clearTimeout(t);
   }, [state.played]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Bannière au début de chaque tour.
+  useEffect(() => {
+    if (state.phase !== 'playing' || !state.turn) return;
+    if (online && state.active !== online.seat) return;
+    const p = state.players[state.active];
+    setBanner({ key: state.turn, title: online ? 'Ton tour' : `Tour de ${p.name}`, sub: `Tour ${state.turn} · Spire ${p.spire}` });
+    const t = window.setTimeout(() => setBanner(null), 1700);
+    return () => window.clearTimeout(t);
+  }, [state.turn, state.phase]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     const fit = () => setScale(Math.min(window.innerWidth / STAGE_W, window.innerHeight / STAGE_H));
@@ -191,6 +212,21 @@ export function GameScreen({ initial, hotseat: localHotseat, onRematch, onQuit, 
         const delta = before.players[pl].heroHealth - state.players[pl].heroHealth;
         const at = next.get(`h${pl}`) ?? rects.current.get(`h${pl}`);
         if (delta && at) { found.push({ id: ++hitCounter, ...at, amount: Math.abs(delta), heal: delta < 0 }); if (delta > 0) shake.add(`h${pl}`); }
+        if (delta >= 5) { setQuake(true); window.setTimeout(() => setQuake(false), 500); }
+      }
+      // Blessures réduites ou bloquées (prévention, Robuste, boucliers…) : bulle dorée.
+      if (state.log.length > before.log.length) {
+        const fresh: Block[] = [];
+        for (const e of state.log.slice(before.log.length)) {
+          if (!e.blocked) continue;
+          const at = next.get(e.blocked.target) ?? rects.current.get(e.blocked.target);
+          if (at) fresh.push({ id: ++hitCounter, ...at, from: e.blocked.from, to: e.blocked.to, why: e.blocked.why });
+        }
+        if (fresh.length) {
+          setBlocks(b => [...b, ...fresh]);
+          const ids = new Set(fresh.map(f => f.id));
+          window.setTimeout(() => setBlocks(b => b.filter(x => !ids.has(x.id))), 1700);
+        }
       }
       for (const pl of [0, 1] as PlayerIndex[]) {
         for (const uid of before.players[pl].board) {
@@ -288,10 +324,12 @@ export function GameScreen({ initial, hotseat: localHotseat, onRematch, onQuit, 
       if (e.target instanceof HTMLInputElement) return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); undo(); }
       else if (e.key === 'Escape') { setSelected(null); setMenu(null); setDiscardOf(null); setHandDiscard(null); }
+      else if (e.key === ' ' && !(e.target instanceof HTMLButtonElement)) { e.preventDefault(); spaceRef.current(); }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [undo]);
+  const spaceRef = useRef<() => void>(() => undefined);
 
   const statsOf = (uid: string): CardStats => {
     const def = defOf(state, uid);
@@ -310,7 +348,7 @@ export function GameScreen({ initial, hotseat: localHotseat, onRematch, onQuit, 
       card.zone === 'hand' && costOf(state, uid) !== defOf(state, uid).spire ? `Coût actuel : ${costOf(state, uid)} volonté.` : '',
       manualNote(defOf(state, uid)) ? `Effet à appliquer à la main : ${manualNote(defOf(state, uid))}` : '',
     ].filter(Boolean).join(' ');
-    setHover({ def: defOf(state, uid), stats: onBoard ? statsOf(uid) : undefined, note: notes || undefined });
+    setHover({ def: defOf(state, uid), stats: onBoard ? statsOf(uid) : undefined, note: notes || undefined, owner: card.owner });
   };
   /** Survol d'une carte dans une fenêtre : elle s'affiche en grand à côté. */
   const bigProps = (def: CardDef) => ({ onMouseEnter: () => setBigCard(def), onMouseLeave: () => setBigCard(null) });
@@ -458,7 +496,7 @@ export function GameScreen({ initial, hotseat: localHotseat, onRematch, onQuit, 
     const pal = heroDef ? cardPalette(heroDef) : null;
     const heroImage = heroDef ? heroDef.image ?? cardImage(heroDef.id) : undefined;
     const enemyOfActive = player !== state.active;
-    const heroTargetable = !!selected && enemyOfActive && myTurn;
+    const heroTargetable = !!attackerNow && enemyOfActive && myTurn && !cannotTargetReason(state, { kind: 'hero', player }, attackerNow);
     const heroCanAttack = mine && myTurn && !cannotAttackReason(state, HERO_ATTACKER);
     const powerUsed = p.heroPowerTurn === state.turn;
     const power = heroPowerOf(state, player);
@@ -476,7 +514,7 @@ export function GameScreen({ initial, hotseat: localHotseat, onRematch, onQuit, 
         <div className="spire" style={{ top: POS.spire[pos] }}>
           <h5>{mine ? 'Ta Spire' : 'Spire adverse'}</h5>
           {Array.from({ length: RULES.spireMax - RULES.spireMin + 1 }, (_, i) => i + RULES.spireMin).map(i => (
-            <div key={i} className={`spire-cell${i === p.spire ? ' is-now' : ''}`}>
+            <div key={i} className={`spire-cell${i === p.spire ? ' is-now' : ''}${tierHint && hover?.owner === player && tierHint.has(i) ? ' is-hint' : ''}`}>
             {i === p.spire && <span className="spire-arrow" aria-label="Spire actuelle">▶</span>}
             <div className={`spire-step${i <= 2 ? ' is-low' : i < RULES.ultimateSpire ? ' is-high' : ''}${i < p.spire ? ' is-done' : ''}${i === p.spire ? ' is-now' : ''}${i === RULES.ultimateSpire ? ' is-ult' : ''}${p.lockedTier && p.lockedTier.until >= state.turn && p.lockedTier.level === i ? ' is-locked' : ''}`}
               title={p.lockedTier && p.lockedTier.until >= state.turn && p.lockedTier.level === i ? 'Spire verrouillée : à ce niveau, les effets « ➔ Spire » de ce joueur ne marchent pas.' : undefined}>
@@ -510,17 +548,18 @@ export function GameScreen({ initial, hotseat: localHotseat, onRematch, onQuit, 
             onDragLeave={e => !e.currentTarget.contains(e.relatedTarget as Node | null) && setAimed(a => (a === `h${player}` ? null : a))}
             onPointerEnter={() => heroTargetable && setAimed(`h${player}`)}
             onPointerLeave={() => setAimed(a => (a === `h${player}` ? null : a))}
-            className={`portrait${aimed === `h${player}` ? ' is-aimed' : ''}${shaking.has(`h${player}`) ? ' is-hit' : ''}${p.heroExhausted ? ' is-tapped' : ''}${selected === HERO_ATTACKER && mine ? ' is-selected' : ''}${heroTargetable || previewTargets.has(`h${player}`) ? ' is-target' : ''}${askTargets.has(`h${player}`) ? ' is-choice' : ''}`}
+            className={`portrait${logRefs.has(`h${player}`) ? ' is-logref' : ''}${aimed === `h${player}` ? ' is-aimed' : ''}${shaking.has(`h${player}`) ? ' is-hit' : ''}${p.heroExhausted ? ' is-tapped' : ''}${selected === HERO_ATTACKER && mine ? ' is-selected' : ''}${heroTargetable || previewTargets.has(`h${player}`) ? ' is-target' : ''}${askTargets.has(`h${player}`) ? ' is-choice' : ''}`}
             style={heroStyle}
             onClick={() => (askTargets.has(`h${player}`) ? pickTarget({ kind: 'hero', player }) : mine ? select(HERO_ATTACKER) : heroTargetable && attack({ kind: 'hero', player }))}
             onContextMenu={e => unpickTarget(e, { kind: 'hero', player }) || heroMenu(e, player)}
-            onMouseEnter={() => heroDef && !drag && !askTargets.has(`h${player}`) && setHover({ def: heroDef, note: `PV ${p.heroHealth} / ${p.heroMaxHealth}${p.shields ? ` · ${p.shields} bouclier${p.shields > 1 ? 's' : ''}` : ''}` })}
-            onMouseLeave={() => setHover(null)}
+            onMouseEnter={() => { if (heroCanAttack && canAct) setAttackHover(HERO_ATTACKER); if (heroDef && !drag && !askTargets.has(`h${player}`)) setHover({ def: heroDef, owner: player, note: `PV ${p.heroHealth} / ${p.heroMaxHealth}${p.shields ? ` · ${p.shields} bouclier${p.shields > 1 ? 's' : ''}` : ''}` }); }}
+            onMouseLeave={() => { setHover(null); setAttackHover(a => (a === HERO_ATTACKER ? null : a)); }}
             {...(mine ? dragSource(HERO_ATTACKER, 'hero', heroCanAttack && canAct) : dropTarget(d => isAttackDrag(d) && enemyOfActive, uid => attack({ kind: 'hero', player }, uid), () => aimed !== `h${player}` && setAimed(`h${player}`)))}
           >
             {!heroImage && <div className="portrait-noArt" />}
           </div>
           {allocBadge(`h${player}`)}
+          {aimed === `h${player}` && heroTargetable && attackerNow && <div className="preview-chip">−{attackerNow === HERO_ATTACKER ? heroAttackOf(state, state.active) : attackOf(state, attackerNow)}</div>}
           {p.shields > 0 && <div className="hero-shield" title="Boucliers">{p.shields}</div>}
           {p.prevent > 0 && p.preventUntil >= state.turn && <div className="hero-prevent" title="Blessures encore prévenues ce tour (Héros et permanents)">🛡 {p.prevent}</div>}
           {heroAttackOf(state, player) > 0 && <div className="hero-atk" title="ATK du Héros">{heroAttackOf(state, player)}</div>}
@@ -563,19 +602,24 @@ export function GameScreen({ initial, hotseat: localHotseat, onRematch, onQuit, 
           {slots.map((uid, i) => {
             if (!uid) return <div key={`empty${i}`} className="slot slot--empty" />;
             const card = state.cards[uid];
-            const attackable = !!selected && !mine && myTurn && !cannotTargetReason(state, { kind: 'card', uid }, selected);
+            const refusal = attackerNow && !mine && myTurn ? cannotTargetReason(state, { kind: 'card', uid }, attackerNow) : null;
+            const attackable = !!attackerNow && !mine && myTurn && !refusal;
+            const refused = !!attackerNow && !mine && myTurn && !!refusal;
             const ready = mine && myTurn && canAct && !cannotAttackReason(state, uid);
+            const preview = attackable && aimed === uid ? combatPreview(state, attackerNow === HERO_ATTACKER ? 'hero' : attackerNow!, uid, canRiposte(state, uid, attackerNow!), heroAttackOf(state, state.active)) : null;
+            const chips = chipsFor(state, uid);
             const cls = [
               'slot', card.exhausted && 'is-tapped', mine && isSummoningSick(state, uid) && !card.exhausted && 'is-sick',
               selected === uid && 'is-selected', attackable && 'is-attackable', ready && selected !== uid && 'is-ready', askTargets.has(uid) && 'is-choice', shaking.has(uid) && 'is-hit',
-              aimed === uid && 'is-aimed', previewTargets.has(uid) && 'is-target',
+              aimed === uid && 'is-aimed', previewTargets.has(uid) && 'is-target', refused && 'is-refused', logRefs.has(uid) && 'is-logref',
             ].filter(Boolean).join(' ');
             const validAim = () => !mine && !cannotTargetReason(state, { kind: 'card', uid }, selected ?? drag?.uid ?? null);
             return (
               <div key={uid} className={cls} data-hit={uid}
                 onClick={e => (askTargets.has(uid) ? pickTarget({ kind: 'card', uid }) : mine ? select(uid, e) : attackable ? attack({ kind: 'card', uid }) : selected && showToast(cannotTargetReason(state, { kind: 'card', uid }, selected) ?? ''))}
                 onContextMenu={e => unpickTarget(e, { kind: 'card', uid }) || cardMenu(e, uid)}
-                {...hoverProps(uid)}
+                onMouseEnter={() => { if (!drag && !askTargets.has(uid)) hoverCard(uid); if (ready) setAttackHover(uid); }}
+                onMouseLeave={() => { setHover(null); setAttackHover(a => (a === uid ? null : a)); }}
                 {...(mine ? dragSource(uid, 'board', ready) : dropTarget(d => isAttackDrag(d), att => attack({ kind: 'card', uid }, att), () => aimed !== uid && validAim() && setAimed(uid)))}
                 onDragLeave={e => !e.currentTarget.contains(e.relatedTarget as Node | null) && setAimed(a => (a === uid ? null : a))}
                 onPointerEnter={() => selected && myTurn && validAim() && setAimed(uid)}
@@ -583,6 +627,9 @@ export function GameScreen({ initial, hotseat: localHotseat, onRematch, onQuit, 
               >
                 <CardView def={defOf(state, uid)} size={BOARD_SIZE} stats={statsOf(uid)} />
                 {allocBadge(uid)}
+                {refused && <div className="refused-tag">{shortReason(refusal)}</div>}
+                {preview && <div className="preview-chip">{preview.target}<small>{preview.back}</small></div>}
+                {chips.length > 0 && <div className="fx-chips">{chips.map((c, i) => <span key={i} className={`fx-chip fx-${c.tone}`} title={c.title}>{c.label}</span>)}</div>}
               </div>
             );
           })}
@@ -607,6 +654,15 @@ export function GameScreen({ initial, hotseat: localHotseat, onRematch, onQuit, 
   const handHidden = needsPass;
   const mustUltimate = myTurn && me.spire >= RULES.ultimateSpire && me.mana.some(u => !cannotUltimateReason(state, u));
   const excess = me.hand.length - RULES.handLimit;
+  // Attaquant dont on montre les cibles : sélectionné, en cours de glisser, ou simplement survolé.
+  const attackerNow: string | null = selected ?? (drag && isAttackDrag(drag) ? drag.uid : null) ?? (myTurn && canAct ? attackHover : null);
+  const tierHint = hover ? spireTiersOf(hover.def) : null;
+  // Plus rien à faire ce tour-ci : le bouton de fin de tour s'allume.
+  const nothingLeft = myTurn && canAct && !mustUltimate
+    && !me.hand.some(u => !cannotPlayReason(state, u))
+    && !me.board.some(u => !cannotAttackReason(state, u) || abilitiesOf(state, u).some(a => !a.reason))
+    && !!cannotAttackReason(state, HERO_ATTACKER) && !!cannotHeroPowerReason(state, viewer);
+  spaceRef.current = () => (myRespond && !needsPass ? dispatch({ type: 'PASS' }) : endTurn());
   const hint = state.pending || ask ? null
     : handDiscard ? `Main pleine : choisis ${excess} carte${excess > 1 ? 's' : ''} à défausser, puis « Fin du tour ».`
       : reactor ? 'Réaction : tu peux jouer une carte Réaction avec ta volonté restante.'
@@ -633,7 +689,7 @@ export function GameScreen({ initial, hotseat: localHotseat, onRematch, onQuit, 
 
   return (
     <div className="game" onClick={() => setMenu(null)}>
-      <div className="stage" ref={stageRef} style={{ '--scale': scale } as CSSProperties}>
+      <div className={`stage${quake ? ' is-quake' : ''}`} ref={stageRef} style={{ '--scale': scale } as CSSProperties}>
         <div className="table"><div className="mat"><div className="mat-mid" /></div></div>
 
         {/* Main adverse, face cachée */}
@@ -673,12 +729,14 @@ export function GameScreen({ initial, hotseat: localHotseat, onRematch, onQuit, 
             {reactor ? 'Fin de la réaction' : 'Réaction adverse'}
           </button>
         )}
-        <button className={`endTurn${myTurn && manaAvailable(state, viewer) === 0 ? ' is-done' : ''}`} disabled={!myTurn || !canAct} onClick={endTurn}>
-          FIN<br />DU TOUR
-        </button>
+        {myRespond && !needsPass
+          ? <button className="endTurn is-pass" onClick={() => dispatch({ type: 'PASS' })} title="Espace">PASSER</button>
+          : <button className={`endTurn${nothingLeft ? ' is-done' : ''}`} disabled={!myTurn || !canAct} onClick={endTurn} title={nothingLeft ? 'Plus rien à jouer · Espace' : 'Espace'}>
+            FIN<br />DU TOUR
+          </button>}
         <div className="turnInfo">TOUR {state.turn}<br />{state.players[state.active].name}</div>
         <div className="topBtns">
-          <button onClick={() => setShowHistory(h => !h)} title="Cartes jouées">Historique</button>
+          <button onClick={() => setShowHistory(h => !h)} title="Journal détaillé de la partie">Journal</button>
           {!online && <button onClick={undo} title="Annuler la dernière action (Ctrl+Z)">Annuler</button>}
           <button onClick={onQuit}>Quitter</button>
         </div>
@@ -689,44 +747,53 @@ export function GameScreen({ initial, hotseat: localHotseat, onRematch, onQuit, 
           <div className="zoom">
             <CardView def={hover.def} size={ZOOM_SIZE} stats={hover.stats} />
             {hover.note && <div className="zoom-info">{hover.note}</div>}
+            {keywordsOf(hover.def).length > 0 && (
+              <div className="zoom-keys">{keywordsOf(hover.def).map(k => <div key={k.name} className="zoom-key"><b>{k.name}</b>{k.text}</div>)}</div>
+            )}
           </div>
         )}
 
         {state.pending?.kind === 'respond' && myRespond && !needsPass && (() => {
           const pend = state.pending;
+          const atkPower = pend.attack ? (pend.attack.attacker === HERO_ATTACKER ? heroAttackOf(state, state.active) : attackOf(state, pend.attack.attacker)) : 0;
           const what = pend.attack
-            ? `${pend.attack.attacker === HERO_ATTACKER ? `Le Héros de ${state.players[state.active].name}` : defOf(state, pend.attack.attacker).name} attaque ${pend.attack.target.kind === 'hero' ? 'ton Héros' : defOf(state, pend.attack.target.uid).name}`
+            ? `${pend.attack.attacker === HERO_ATTACKER ? `Le Héros de ${state.players[state.active].name}` : defOf(state, pend.attack.attacker).name} (${atkPower} ATK) attaque ${pend.attack.target.kind === 'hero' ? 'ton Héros' : defOf(state, pend.attack.target.uid).name}`
             : pend.uid && state.cards[pend.uid] ? `${state.players[state.active].name} ${pend.ability ? 'utilise la capacité de' : 'joue'} ${defOf(state, pend.uid).name}` : 'Ton adversaire agit';
+          // Toutes tes Réactions : cartes de la main (jouables ou non) et capacités rapides de tes cartes en jeu.
+          const playable = new Set(quickPlayable(state, viewer));
+          const handQuick = me.hand.filter(u => playable.has(u) || isQuick(defOf(state, u)));
+          const abilities = me.board.flatMap(u => abilitiesOf(state, u).filter(a => !a.reason).map(a => ({ uid: u, ...a })));
           return (
-            <div className="ask ask--respond">
-              {pend.uid && state.cards[pend.uid] && (
-                <div className="ask-card" {...hoverProps(pend.uid)}><CardView def={defOf(state, pend.uid)} size={130} /></div>
-              )}
-              <div>
-                <div className="ask-who">Réponse · {state.players[viewer].name}</div>
-                <div className="ask-prompt">{what}</div>
-                <div className="ask-sub">Tu peux jouer une carte Réaction de ta main (elles brillent){pend.ability ? ' ou utiliser une capacité rapide (clic sur la carte)' : ''}, puis « Passer ».</div>
-                <div className="ask-buttons"><button className="btn btn-primary" onClick={() => dispatch({ type: 'PASS' })}>Passer</button></div>
+            <div className="react-tray" onClick={e => e.stopPropagation()}>
+              <div className="react-top">
+                {pend.uid && state.cards[pend.uid] && <div className="react-source" {...hoverProps(pend.uid)}><CardView def={defOf(state, pend.uid)} size={92} /></div>}
+                <div className="react-what"><small>Réaction possible</small><b>{what}</b></div>
+                <button className="btn btn-primary react-pass" onClick={() => dispatch({ type: 'PASS' })}>Passer <kbd>Espace</kbd></button>
+              </div>
+              <div className="react-cards">
+                {!handQuick.length && !abilities.length && <span className="react-none">Aucune Réaction disponible.</span>}
+                {handQuick.map(u => {
+                  const why = playable.has(u) ? null : cannotPlayReason(state, u) ?? 'Pas jouable maintenant';
+                  return (
+                    <button key={u} className={`react-card${why ? ' is-off' : ''}`} disabled={!!why} title={why ?? `Jouer ${defOf(state, u).name} (${costOf(state, u)} volonté)`}
+                      onClick={() => dispatch({ type: 'PLAY_CARD', uid: u })} {...hoverProps(u)}>
+                      <CardView def={defOf(state, u)} size={104} />
+                      <span className="react-label">{why ? why : `Jouer · ${costOf(state, u)}`}</span>
+                    </button>
+                  );
+                })}
+                {abilities.map(a => (
+                  <button key={a.uid + a.index} className="react-card react-ability" title={a.label} onClick={() => dispatch({ type: 'ABILITY', uid: a.uid, index: a.index })} {...hoverProps(a.uid)}>
+                    <CardView def={defOf(state, a.uid)} size={104} stats={statsOf(a.uid)} />
+                    <span className="react-label">{a.label}</span>
+                  </button>
+                ))}
               </div>
             </div>
           );
         })()}
 
-        {showHistory && (
-          <div className="history" onClick={e => e.stopPropagation()}>
-            <div className="history-head">Cartes jouées <button onClick={() => setShowHistory(false)}>×</button></div>
-            {!(state.played ?? []).length && <p className="history-empty">Rien pour l’instant.</p>}
-            {[...(state.played ?? [])].reverse().map(e => (
-              <div key={e.n} className={`history-row${e.player === viewer ? ' is-mine' : ''}`}
-                onMouseEnter={() => state.defs[e.defId] && setHover({ def: state.defs[e.defId] })} onMouseLeave={() => setHover(null)}>
-                <span className="history-who">{state.players[e.player].name}</span>
-                <span className="history-name">{state.defs[e.defId]?.name ?? '?'}</span>
-                <span className="history-meta">{HOW_LABEL[e.how]}tour {e.turn}</span>
-                {e.detail && <span className="history-detail">{e.detail}</span>}
-              </div>
-            ))}
-          </div>
-        )}
+        {showHistory && <LogPanel state={state} viewer={viewer} onHoverRefs={r => setLogRefs(new Set(r))} onClose={() => { setShowHistory(false); setLogRefs(new Set()); }} />}
 
         {showcase && !myRespond && state.defs[showcase.defId] && (
           <div key={showcase.n} className="showcase">
@@ -770,6 +837,7 @@ export function GameScreen({ initial, hotseat: localHotseat, onRematch, onQuit, 
                 <button className="btn" onClick={() => choose(false)}>Non</button>
               </>}
               {ask.optional && ask.kind !== 'confirm' && <button className="btn" onClick={() => choose(null)}>Passer</button>}
+              {!online && <button className="btn btn-back" onClick={undo} title="Annule l’action en cours (la carte revient)">↶ Retour</button>}
             </div>
           </div>
         )}
@@ -780,6 +848,15 @@ export function GameScreen({ initial, hotseat: localHotseat, onRematch, onQuit, 
             <span>{h.heal ? '+' : '−'}{h.amount}</span>
           </div>
         ))}
+
+        {blocks.map(b => (
+          <div key={b.id} className="block-fx" style={{ left: b.x, top: b.y }} title={b.why}>
+            <div className="block-ring" />
+            <div className="block-num">{b.to === 0 ? 'BLOQUÉ' : <><s>{b.from}</s> → {b.to}</>}</div>
+            <div className="block-why">{b.why}</div>
+          </div>
+        ))}
+        {banner && <div key={banner.key} className="turn-banner"><b>{banner.title}</b><span>{banner.sub}</span></div>}
 
         {toast && <div className="toast">{toast}</div>}
       </div>
@@ -805,6 +882,7 @@ export function GameScreen({ initial, hotseat: localHotseat, onRematch, onQuit, 
               })}
             </div>
             <div className="dialog-buttons">
+              {!online && <button className="btn btn-back" onClick={undo} title="Annule l’action en cours (la carte revient)">↶ Retour</button>}
               {ask.optional && <button className="btn" onClick={() => choose(null)}>Passer</button>}
               <button className="btn btn-primary" disabled={picked.length < Math.max(ask.min ?? 0, ask.optional ? 1 : 0) || picked.length > (ask.max ?? Infinity)} onClick={() => choose(picked)}>{ask.optional && ask.max === 1 ? 'Jouer cette carte' : 'Valider'}</button>
             </div>
