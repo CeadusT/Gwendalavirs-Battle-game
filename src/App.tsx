@@ -8,6 +8,8 @@ import { DeckEditor } from './ui/DeckEditor';
 import { Lobby } from './ui/Lobby';
 import { loadImportedDecks, saveImportedDecks } from './data/deckStore';
 import { DEMO_DECKS } from './data/demoDecks';
+import { refreshDeck } from './data/pool';
+import { DeckLibrary } from './ui/DeckLibrary';
 import { OnlineSession, type Status } from './net/online';
 
 interface OnlineGame {
@@ -27,17 +29,20 @@ export function App() {
   const [online, setOnline] = useState<OnlineGame | null>(null);
   const session = useRef<OnlineSession | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  // Écran « Deckbuilder » : la liste des decks, ouvert depuis le menu.
+  const [library, setLibrary] = useState(false);
 
   const start = (s: MatchSetup) => {
     setSetup(s);
-    const decks: [DeckList, DeckList] = [s.players[0].deck, s.players[1].deck];
+    // Les cartes des decks importés sont remplacées par leur version à jour.
+    const decks: [DeckList, DeckList] = [refreshDeck(s.players[0].deck), refreshDeck(s.players[1].deck)];
     setGame(createGame({ decks, names: [s.players[0].name, s.players[1].name], seed: randomSeed(), firstPlayer: Math.random() < 0.5 ? 0 : 1 }));
   };
 
   const goOnline = (request: OnlineRequest) => {
     session.current?.close();
     setOnline({ request, status: { kind: 'connecting' }, state: null, seat: request.mode === 'host' ? 0 : 1, notice: null });
-    const me = { name: request.name, deck: request.deck };
+    const me = { name: request.name, deck: refreshDeck(request.deck) };
     const callbacks = {
       status: (status: Status) => setOnline(o => (o ? { ...o, status, notice: status.kind === 'closed' && o.state ? status.reason : o.notice } : o)),
       state: (state: GameState, seat: PlayerIndex) => setOnline(o => (o ? { ...o, state, seat } : o)),
@@ -84,6 +89,8 @@ export function App() {
     );
   }
 
+  if (library) return <DeckLibrary onEdit={setEditing} onBack={() => { setLibrary(false); setMenuKey(k => k + 1); }} />;
+
   if (online) {
     if (!online.state) return <Lobby status={online.status} mode={online.request.mode} onCancel={leaveOnline} />;
     return (
@@ -100,6 +107,6 @@ export function App() {
     );
   }
 
-  if (!setup || !game) return <Menu key={menuKey} initial={setup} onStart={start} onOnline={goOnline} onEditDeck={setEditing} />;
+  if (!setup || !game) return <Menu key={menuKey} initial={setup} onStart={start} onOnline={goOnline} onEditDeck={setEditing} onLibrary={() => setLibrary(true)} />;
   return <GameScreen key={game.rng + ':' + game.players[0].name} initial={game} hotseat={setup.hotseat} onRematch={() => start(setup)} onQuit={() => setGame(null)} />;
 }

@@ -26,9 +26,11 @@ interface Props {
   onOnline: (request: OnlineRequest) => void;
   /** Ouvre l'éditeur de deck (deck = null : nouveau deck). */
   onEditDeck: (deck: DeckList | null) => void;
+  /** Ouvre l'écran Deckbuilder (liste des decks). */
+  onLibrary: () => void;
 }
 
-export function Menu({ initial, onStart, onOnline, onEditDeck }: Props) {
+export function Menu({ initial, onStart, onOnline, onEditDeck, onLibrary }: Props) {
   useImagesVersion();
   const imagesInput = useRef<HTMLInputElement>(null);
   const [imported, setImported] = useState<DeckList[]>(loadImportedDecks);
@@ -180,6 +182,7 @@ export function Menu({ initial, onStart, onOnline, onEditDeck }: Props) {
           Cacher la main entre les tours (écran « passe l’ordinateur »)
         </label>
         <div className="menu-buttons">
+          <button className="btn" onClick={onLibrary}>Deckbuilder</button>
           <button className="btn" onClick={() => onEditDeck(null)}>Créer un deck</button>
           <button className="btn" onClick={() => fileInput.current?.click()}>Importer un deck (.json)</button>
           <button className="btn" onClick={() => imagesInput.current?.click()} title="Export de bibliothèque du deckbuilder (Card Studio → Exporter JSON)">Importer les illustrations</button>

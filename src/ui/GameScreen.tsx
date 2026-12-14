@@ -598,9 +598,9 @@ export function GameScreen({ initial, hotseat: localHotseat, onRematch, onQuit, 
 
         {/* Terrain */}
         <div
-          className={`row${mine && drag?.from === 'hand' ? ' is-drop' : ''}`}
+          className={`row${mine && drag?.from === 'hand' && staysOnBoard(drag.uid) ? ' is-drop' : ''}`}
           style={{ top: POS.row[pos] }}
-          {...(mine ? dropTarget(d => d.from === 'hand', uid => dispatch({ type: 'PLAY_CARD', uid })) : {})}
+          {...(mine ? dropTarget(d => d.from === 'hand' && staysOnBoard(d.uid), uid => dispatch({ type: 'PLAY_CARD', uid })) : {})}
         >
           {slots.map((uid, i) => {
             if (!uid) return <div key={`empty${i}`} className="slot slot--empty" />;
@@ -657,6 +657,11 @@ export function GameScreen({ initial, hotseat: localHotseat, onRematch, onQuit, 
   const handHidden = needsPass;
   const mustUltimate = myTurn && me.spire >= RULES.ultimateSpire && me.mana.some(u => !cannotUltimateReason(state, u));
   const excess = me.hand.length - RULES.handLimit;
+  /** La carte reste sur le terrain (personnage, objet, Dessin Éternel) ; sinon elle se joue dans la zone des Dessins. */
+  const staysOnBoard = (uid: string) => {
+    const def = defOf(state, uid);
+    return categoryOf(def) !== 'drawing' || /[ée]ternel/i.test(`${def.subtype} ${plainText(def.text)}`);
+  };
   // Attaquant dont on montre les cibles : sélectionné, en cours de glisser, ou simplement survolé.
   const attackerNow: string | null = selected ?? (drag && isAttackDrag(drag) ? drag.uid : null) ?? (myTurn && canAct ? attackHover : null);
   const tierHint = hover ? spireTiersOf(hover.def) : null;
@@ -705,6 +710,13 @@ export function GameScreen({ initial, hotseat: localHotseat, onRematch, onQuit, 
 
         {side(top, 0)}
         {side(viewer, 1)}
+
+        {/* Zone des Dessins : on y joue les Dessins qui ne restent pas en jeu. */}
+        <div className={`draw-zone${drag?.from === 'hand' && !staysOnBoard(drag.uid) ? ' is-drop' : ''}`}
+          {...dropTarget(d => d.from === 'hand' && !staysOnBoard(d.uid), uid => dispatch({ type: 'PLAY_CARD', uid }))}>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 4c-7 0-12 4-14 11l-1 5 4-2c7-2 11-7 11-14ZM5 20l7-7" /></svg>
+          <span>Dessins</span>
+        </div>
 
         {/* Main du joueur en bas */}
         <div className="hand">

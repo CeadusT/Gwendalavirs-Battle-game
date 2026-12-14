@@ -1461,3 +1461,24 @@ h2 {
 .peek-back { position: absolute; left: 50%; top: 18px; transform: translateX(-50%); z-index: 90; background: #e8c25a; color: #2a1a07; border: 3px solid #6b4a17; border-radius: 99px; padding: 10px 22px; font: 700 20px 'Cinzel', serif; cursor: pointer; box-shadow: 0 8px 24px rgba(0,0,0,.6); animation: peekPulse 1.6s ease-in-out infinite; }
 .peek-back kbd { font: 12px 'Alegreya Sans', sans-serif; opacity: .7; margin-left: 6px; }
 @keyframes peekPulse { 50% { box-shadow: 0 0 0 6px rgba(232,194,90,.35), 0 8px 24px rgba(0,0,0,.6); } }
+
+/* Écran Deckbuilder */
+.lib { max-width: 1200px; }
+.lib-top { justify-content: flex-start; }
+.lib-h { font: 700 22px 'Cinzel', serif; color: #e8c25a; margin: 26px 0 12px; }
+.lib-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); gap: 14px; }
+.lib-deck { display: flex; gap: 16px; padding: 14px; border-radius: 14px; background: rgba(255,255,255,.04); border: 1px solid rgba(232,212,156,.25); }
+.lib-deck:hover { border-color: rgba(232,212,156,.6); }
+.lib-info { display: flex; flex-direction: column; gap: 4px; min-width: 0; flex: 1; }
+.lib-info strong { font: 700 20px 'Cinzel', serif; color: #f3ead2; }
+.lib-info span { opacity: .8; }
+.lib-actions { margin-top: auto; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.lib-x { width: 30px; height: 30px; border-radius: 50%; border: 0; background: #c0392b; color: #fff; font-size: 14px; cursor: pointer; opacity: 0; transition: opacity .15s; }
+.lib-deck:hover .lib-x { opacity: 1; }
+.btn-danger { background: #c0392b; color: #fff; border-color: #8a2b22; }
+
+/* Zone des Dessins (au centre du plateau) */
+.draw-zone { position: absolute; left: 870px; top: 466px; width: 180px; height: 150px; z-index: 3; border: 3px dashed rgba(224,179,84,.55); border-radius: 16px; display: grid; place-content: center; justify-items: center; gap: 4px; color: rgba(243,220,154,.75); background: rgba(42,29,18,.18); transition: background .15s, border-color .15s, transform .15s; }
+.draw-zone svg { width: 40px; height: 40px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.draw-zone span { font: 700 16px 'Cinzel', serif; letter-spacing: .06em; }
+.draw-zone.is-drop { border-color: #f3dc9a; border-style: solid; background: rgba(243,220,154,.22); color: #fff3c8; transform: scale(1.06); box-shadow: 0 0 30px rgba(243,220,154,.6); }

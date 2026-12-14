@@ -33,8 +33,9 @@ export function DeckEditor({ initial, onSave, onCancel }: Props) {
   // Les Jetons sont créés par des effets : ils ne vont pas dans un deck.
   const pool = useMemo(() => {
     const all = new Map<string, CardDef>(SET1_CARDS.map(c => [c.id, c]));
-    for (const e of initial?.cards ?? []) all.set(e.card.id, e.card);
-    if (initial?.hero) all.set(initial.hero.id, initial.hero);
+    // Les versions du set livré priment : un deck importé ne ramène pas d'anciens textes.
+    for (const e of initial?.cards ?? []) if (!all.has(e.card.id)) all.set(e.card.id, e.card);
+    if (initial?.hero && !all.has(initial.hero.id)) all.set(initial.hero.id, initial.hero);
     for (const deck of loadImportedDecks()) {
       for (const e of deck.cards) if (!all.has(e.card.id)) all.set(e.card.id, e.card);
       if (deck.hero && !all.has(deck.hero.id)) all.set(deck.hero.id, deck.hero);

@@ -381,7 +381,7 @@ const S: Record<string, CardScript> = {
   'custom-1791480872156': { // Hans
     triggers: { died: { when: (_s, x) => self(x), run: c => c.marker(c.pickCard('place un marqueur +1/+1 sur un personnage.', ANY_CHAR)) } },
   },
-  'custom-1791496169480': { attachToHero: true, ultimate: c => { c.s.players[c.me].sabre = true; c.log('Le pouvoir d’Edwin donne désormais +2 ATK et ses attaques ne peuvent pas être ripostées.'); } }, // Sabre d'Edwin
+  'custom-1791496169480': { ultimate: c => { c.s.players[c.me].sabre = true; c.log('Le pouvoir d’Edwin donne désormais +2 ATK et ses attaques ne peuvent pas être ripostées.'); } }, // Sabre d'Edwin
   'custom-1791490245024': { staticBonus: (s, uid) => (ownerSpire(s, uid) % 2 === 0 ? { keywords: ['Interception'] } : {}) }, // Légion noire
   'custom-1791492552291': { // Entrainement physique
     play: c => {
