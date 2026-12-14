@@ -4,6 +4,7 @@ import { deckSize, parseDeckFile } from '../engine/cards';
 import { DEMO_DECKS } from '../data/demoDecks';
 import { loadImportedDecks, loadMenuChoice, saveImportedDecks, saveMenuChoice } from '../data/deckStore';
 import { CardView } from './CardView';
+import { PlaymatPicker } from './playmat';
 import { importLibraryImages, imageCount, useImagesVersion } from '../data/images';
 
 export interface MatchSetup {
@@ -50,6 +51,7 @@ export function Menu({ initial, onStart, onOnline, onEditDeck, onLibrary }: Prop
     if (decks[choice[0]] && decks[choice[1]]) saveMenuChoice({ names, decks: [decks[choice[0]].name, decks[choice[1]].name] });
   }, [names, choice, imported]); // eslint-disable-line react-hooks/exhaustive-deps
   const [openPicker, setOpenPicker] = useState<0 | 1 | null>(null);
+  const [showMats, setShowMats] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState<number | null>(null);
   const [hotseat, setHotseat] = useState(initial?.hotseat ?? true);
   const [message, setMessage] = useState<string | null>(null);
@@ -183,6 +185,7 @@ export function Menu({ initial, onStart, onOnline, onEditDeck, onLibrary }: Prop
         </label>
         <div className="menu-buttons">
           <button className="btn" onClick={onLibrary}>Deckbuilder</button>
+          <button className="btn" onClick={() => setShowMats(true)}>Tapis de jeu</button>
           <button className="btn" onClick={() => onEditDeck(null)}>Créer un deck</button>
           <button className="btn" onClick={() => fileInput.current?.click()}>Importer un deck (.json)</button>
           <button className="btn" onClick={() => imagesInput.current?.click()} title="Export de bibliothèque du deckbuilder (Card Studio → Exporter JSON)">Importer les illustrations</button>
@@ -222,6 +225,7 @@ export function Menu({ initial, onStart, onOnline, onEditDeck, onLibrary }: Prop
         <p className="menu-hint">« Créer un deck » utilise les cartes du set « D’un monde à l’autre », livrées avec le logiciel. Les decks du deckbuilder s’importent avec « Exporter pour le jeu ».</p>
         <p className="menu-hint">{imageCount() ? `${imageCount()} illustrations chargées.` : 'Pas encore d’illustrations : importe un export de bibliothèque du deckbuilder (Card Studio → Exporter JSON).'}</p>
       </div>
+      {showMats && <PlaymatPicker onClose={() => setShowMats(false)} />}
     </div>
   );
 }

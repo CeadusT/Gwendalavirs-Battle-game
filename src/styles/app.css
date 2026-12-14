@@ -1530,3 +1530,15 @@ h2 {
 .sound-row input { width: 100%; accent-color: #e0b354; }
 .sound-row b { min-width: 56px; text-align: right; }
 .settings-quit { width: 100%; }
+
+/* Tapis de jeu : l'illustration couvre la moitié du bas du plateau */
+.mat-art { position: absolute; left: 0; right: 0; top: 50%; bottom: 0; background-size: cover; background-position: center; z-index: 0; }
+.mat-art::after { content: ""; position: absolute; inset: 0; background: linear-gradient(180deg, rgba(20,14,8,.45), rgba(20,14,8,.15) 40%, rgba(20,14,8,.25)); box-shadow: inset 0 0 60px rgba(20,14,8,.6); }
+.mat-mid { z-index: 1; }
+.dialog.mats { width: min(1100px, 92vw); max-width: none; max-height: 90vh; overflow: auto; }
+.mats-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; margin: 10px 0 16px; }
+.mat-choice { position: relative; aspect-ratio: 2.35; border-radius: 12px; border: 3px solid transparent; background: #c4ae80 center / cover no-repeat; cursor: pointer; overflow: hidden; padding: 0; }
+.mat-none { background: radial-gradient(ellipse at 50% 50%, #d9c8a0 0%, #c4ae80 55%, #9e8659 100%); }
+.mat-choice span { position: absolute; left: 0; right: 0; bottom: 0; padding: 6px 10px; background: linear-gradient(transparent, rgba(0,0,0,.75)); color: #fff; font: 700 15px 'Alegreya Sans', sans-serif; text-align: left; }
+.mat-choice:hover { border-color: rgba(243,220,154,.6); }
+.mat-choice.is-on { border-color: #f3dc9a; box-shadow: 0 0 18px rgba(243,220,154,.7); }
