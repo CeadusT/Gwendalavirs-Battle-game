@@ -1,5 +1,5 @@
 /* Musique : « Lobby » dans les menus, « Neutral » en partie. Volume et coupure gardés entre les lancements. */
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import lobbyUrl from '../assets/music/lobby.mp3';
 import neutralUrl from '../assets/music/neutral.mp3';
 
@@ -72,8 +72,16 @@ export function SoundSettings() {
 /** Onglet en haut à droite : réglages du son, et « Quitter » si une action est donnée. */
 export function SettingsTab({ onQuit, quitLabel = 'Quitter la partie' }: { onQuit?: () => void; quitLabel?: string }) {
   const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  // Un clic en dehors du menu le ferme.
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: PointerEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false); };
+    document.addEventListener('pointerdown', close);
+    return () => document.removeEventListener('pointerdown', close);
+  }, [open]);
   return (
-    <div className="settings-tab" onClick={e => e.stopPropagation()}>
+    <div className="settings-tab" ref={ref} onClick={e => e.stopPropagation()}>
       <button className="settings-btn" onClick={() => setOpen(o => !o)} aria-expanded={open} title="Réglages">⚙ Menu</button>
       {open && (
         <div className="settings-panel">

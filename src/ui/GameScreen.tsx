@@ -187,10 +187,24 @@ export function GameScreen({ initial, hotseat: localHotseat, onRematch, onQuit, 
       window.setTimeout(() => setPlayFx(f => f.filter(x => !ids.has(x.id))), 1800);
     }
     const last = fresh[fresh.length - 1];
+    // La carte demande des choix : elle ne s'affiche au centre qu'une fois les choix faits.
+    if (state.resolving) { pendingShowcase.current = last; return; }
     setShowcase(last);
     const t = window.setTimeout(() => setShowcase(null), last.player === viewer ? 1300 : 2600);
     return () => window.clearTimeout(t);
   }, [state.played]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Carte mise en avant après la fin de ses choix.
+  const pendingShowcase = useRef<PlayedEntry | null>(null);
+  useEffect(() => {
+    if (state.resolving) { setShowcase(null); return; }
+    const e = pendingShowcase.current;
+    if (!e) return;
+    pendingShowcase.current = null;
+    setShowcase(e);
+    const t = window.setTimeout(() => setShowcase(null), e.player === viewer ? 1300 : 2600);
+    return () => window.clearTimeout(t);
+  }, [!!state.resolving]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Bannière au début de chaque tour.
   useEffect(() => {
