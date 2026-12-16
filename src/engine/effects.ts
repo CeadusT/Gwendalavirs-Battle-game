@@ -664,7 +664,8 @@ export function quickNow(state: GameState, uid: string): boolean {
   const card = state.cards[uid];
   if ((state.players[card.owner].noReactionTurn ?? 0) === state.turn) return false; // Sapience Dévorante
   const def = defOf(state, uid);
-  return isQuick(def) || !!scriptOf(def)?.quickWhen?.(state, uid);
+  // Un personnage avec « Réaction » ne se joue pas depuis la main en réponse : sa Réaction marche une fois en jeu.
+  return (isQuick(def) && categoryOf(def) !== 'ally') || !!scriptOf(def)?.quickWhen?.(state, uid);
 }
 
 export function quickPlayable(state: GameState, player: PlayerIndex): string[] {

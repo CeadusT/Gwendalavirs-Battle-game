@@ -520,3 +520,12 @@ describe('retours du 14 décembre', () => {
     expect(attackOf(s, enj)).toBe(before + 1);
   });
 });
+
+describe('Réaction sur un personnage', () => {
+  it('un personnage avec Réaction ne se joue pas depuis la main pendant le tour adverse', () => {
+    let s = game([ellana, ellana], [byId('custom-1796925962986')]);
+    const sai = s.players[1].deck.find(u => defOf(s, u).id === 'custom-1796925962986')!;
+    s = act(s, { type: 'MOVE', uid: sai, to: 'hand' });
+    expect(applyAction(s, { type: 'PLAY_CARD', uid: sai }).error).toBeTruthy();
+  });
+});

@@ -820,7 +820,7 @@ export function GameScreen({ initial, hotseat: localHotseat, onRematch, onQuit, 
             : pend.uid && state.cards[pend.uid] ? `${state.players[state.active].name} ${pend.ability ? 'utilise la capacité de' : 'joue'} ${defOf(state, pend.uid).name}` : 'Ton adversaire agit';
           // Toutes tes Réactions : cartes de la main (jouables ou non) et capacités rapides de tes cartes en jeu.
           const playable = new Set(quickPlayable(state, viewer));
-          const handQuick = me.hand.filter(u => playable.has(u) || isQuick(defOf(state, u)));
+          const handQuick = me.hand.filter(u => playable.has(u) || (isQuick(defOf(state, u)) && categoryOf(defOf(state, u)) !== 'ally'));
           const abilities = me.board.flatMap(u => abilitiesOf(state, u).filter(a => !a.reason).map(a => ({ uid: u, ...a })));
           return (
             <div className="react-tray" onClick={e => e.stopPropagation()}>
