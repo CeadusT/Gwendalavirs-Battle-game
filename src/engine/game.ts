@@ -207,7 +207,7 @@ export function createGame({ decks, names, seed, firstPlayer = 0, mats }: NewGam
     const heroHealth = deck.hero?.health || RULES.defaultHeroHealth;
     const order = owner === firstPlayer ? 0 : 1;
     return {
-      index: owner, name: names[index], heroDefId, heroHealth, heroMaxHealth: heroHealth,
+      index: owner, name: names[index], deckName: deck.name, heroDefId, heroHealth, heroMaxHealth: heroHealth,
       heroExhausted: false, heroAttackBonus: 0, shields: 0, heroPowerTurn: 0, heroTriggerTurn: 0,
       prevent: 0, preventUntil: 0, fortress: false, damageBonus: 0, damageBonusTurn: 0, tempMana: 0, tempManaTurn: 0, freePlayTurn: 0, noHealTurn: 0,
       spireLockUntil: 0, spireWatch: [], untargetableUntil: 0, nextCharBuff: null, heroNoRiposteTurn: 0, sabre: false, chroniquesTurn: 0, tiersTurn: 0, tiersCount: 0,

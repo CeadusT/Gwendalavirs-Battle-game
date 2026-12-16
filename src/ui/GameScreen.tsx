@@ -584,7 +584,10 @@ export function GameScreen({ initial, hotseat: localHotseat, onRematch, onQuit, 
               </div>
             </div>
           )}
-          <div className="hero-name">{heroDef?.name ?? p.name}<br /><small style={{ fontSize: 13, opacity: .8 }}>{p.name}</small></div>
+          <div className="hero-name">
+            {p.deckName && <small className="deck-name" title={`Deck joué : ${p.deckName}`}>{p.deckName}</small>}
+            {heroDef?.name ?? p.name}<br /><small style={{ fontSize: 13, opacity: .8 }}>{p.name}</small>
+          </div>
           <div
             data-hit={`h${player}`}
             onDragLeave={e => !e.currentTarget.contains(e.relatedTarget as Node | null) && setAimed(a => (a === `h${player}` ? null : a))}

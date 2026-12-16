@@ -1547,3 +1547,5 @@ h2 {
 .mat-art--top::after { transform: none; }
 
 .verrou-chip { order: -1; margin-top: 4px; padding: 3px 10px; border-radius: 99px; background: #3b2350; border: 1px solid #8a5cc2; color: #f3e9ff; font: 700 13px 'Alegreya Sans', sans-serif; white-space: nowrap; }
+
+.deck-name { position: absolute; right: 0; bottom: calc(100% + 6px); width: max-content; max-width: 300px; padding: 3px 12px; border-radius: 99px; background: rgba(20,14,8,.8); border: 1px solid rgba(232,194,90,.6); font: 600 14px 'Alegreya Sans', sans-serif; color: #f3dc9a; text-shadow: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

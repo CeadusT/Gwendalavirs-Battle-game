@@ -115,6 +115,7 @@ export interface PlayerState {
   tripleEternal?: boolean;   // Doppelganger : le prochain Dessin Éternel a son effet triplé
   heroIgnoreInterceptTurn?: number; // Dague Ellana : les attaques du Héros ignorent Interception
   heroAttached?: string[];
+  deckName?: string;         // nom du deck joué (affiché sous le Héros)
   playmat?: string | null;   // tapis de jeu choisi (illustration de sa moitié du plateau)
   verrou?: number;
   minOneKey?: string;        // Aide des rêveurs : la cible des blessures prévenues (« h0 », « h1 » ou uid) ne descend pas sous 1 PV           // compteurs Verrou (Ts'lich) : une montée de Spire en retire un à la place
