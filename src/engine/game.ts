@@ -84,10 +84,6 @@ export function cannotTargetReason(state: GameState, target: Target, attacker?: 
   const untappedOk = !!attacker && attacker !== HERO_ATTACKER && !!state.cards[attacker] && !!scriptOf(defOf(state, attacker))?.canAttackUntapped?.(state, attacker);
   if (!card.exhausted && !untappedOk) return 'Cette carte est redressée : on ne peut attaquer que les cartes engagées.';
   if (hasKeyword(state, target.uid, 'Inciblable')) return 'Inciblable : cette carte ne peut pas être attaquée.';
-  // Furtif : seul un attaquant lui-même Furtif peut l'attaquer.
-  const isFurtif = (u: string) => hasKeyword(state, u, 'Furtif') || state.cards[u]?.furtifTurn === state.turn;
-  const furtifAttacker = !!attacker && attacker !== HERO_ATTACKER && !!state.cards[attacker] && isFurtif(attacker);
-  if (isFurtif(target.uid) && !furtifAttacker) return 'Furtif : seul un personnage Furtif peut l’attaquer.';
   if ((state.players[enemy].tauntUntil ?? -1) >= state.turn) return 'Bjorn : les attaques doivent viser son Héros.';
   if (state.players[enemy].untargetableUntil >= state.turn) return 'Fumigènes : ses permanents ne peuvent pas être ciblés.';
   return null;
@@ -334,9 +330,12 @@ function applyRaw(previous: GameState, action: Action): ActionResult {
         if (!p.engaged.uids.includes(action.target.uid)) p.engaged.uids.push(action.target.uid);
         emit(state, { type: 'engagedEnemy', player: enemy, byPlayer: me, uid: action.target.uid });
       }
-      // Le défenseur peut d'abord répondre avec une Réaction (Blindage, Figé…).
+      // Le défenseur peut d'abord répondre avec une Réaction (Blindage, Figé…),
+      // sauf si l'attaquant est Furtif : pas de Réaction en réponse à son attaque.
+      const furtif = action.attacker !== HERO_ATTACKER && (hasKeyword(state, action.attacker, 'Furtif') || state.cards[action.attacker].furtifTurn === state.turn);
+      if (furtif) log(state, me, 'attack', `${defOf(state, action.attacker).name} est Furtif : pas de Réaction possible.`);
       state.pending = { kind: 'respond', defender: enemy, attack: { attacker: action.attacker, target: action.target } };
-      if (canRespondToAbility(state, enemy)) {
+      if (!furtif && canRespondToAbility(state, enemy)) {
         log(state, me, 'attack', `${attackerName(state, action.attacker)} attaque… ${state.players[enemy].name} peut répondre.`);
         return { state };
       }

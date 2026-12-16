@@ -463,18 +463,25 @@ describe('Correctifs Ts’lich / Foudre', () => {
 });
 
 describe('Furtif', () => {
-  it('ne peut être attaqué que par un personnage Furtif', () => {
-    const s = game([ellana, ellana]);
+  it('peut être attaqué normalement, et ses attaques ne laissent pas répondre', () => {
+    let s = game([ellana, ellana], [byId('custom-1793828642387')]);
     const foe = enemyChar(s, 1, 3);
     s.cards[foe].exhausted = true;
     s.cards[foe].keywords.push('Furtif');
     const plain = createToken(s, 0, { ...filler, id: 'plain', name: 'Normal', attack: 2, health: 2, text: '' })!;
+    expect(cannotTargetReason(s, { kind: 'card', uid: foe }, plain)).toBeNull();
+    // L'adversaire a une Réaction en main : Furtif l'empêche de répondre.
+    const sens = s.players[1].deck.find(u => defOf(s, u).id === 'custom-1793828642387')!;
+    s = act(s, { type: 'MOVE', uid: sens, to: 'hand' });
     const sneaky = createToken(s, 0, { ...filler, id: 'sneaky', name: 'Furtif', attack: 2, health: 2, text: '' })!;
     s.cards[sneaky].keywords.push('Furtif');
-    expect(cannotTargetReason(s, { kind: 'card', uid: foe }, plain)).toMatch(/Furtif/);
-    expect(cannotTargetReason(s, { kind: 'card', uid: foe }, sneaky)).toBeNull();
+    s.cards[sneaky].enteredOnTurn = 0;
+    s = act(s, { type: 'ATTACK', attacker: sneaky, target: { kind: 'hero', player: 1 } });
+    expect(s.pending?.kind).not.toBe('respond');
+    expect(s.players[1].heroHealth).toBe(s.players[1].heroMaxHealth - 2);
   });
 });
+
 
 describe('retours du 14 décembre', () => {
   it('Pertes Acceptables : sacrifier une Dague déclenche ses blessures', () => {

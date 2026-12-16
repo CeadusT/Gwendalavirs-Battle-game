@@ -25,7 +25,7 @@ export const KEYWORD_HELP: Record<Keyword, string> = {
   Hiatus: 'Ne peut pas être ciblée par des Dessins.',
   Inciblable: 'Ne peut pas être ciblée par des Dessins ni attaquée.',
   Éternel: 'Le Dessin reste en jeu.',
-  Furtif: 'Ne peut être attaqué que par un personnage Furtif.',
+  Furtif: 'Lorsqu’il attaque, l’adversaire ne peut pas utiliser de Réaction en réponse.',
 };
 
 /* Texte brut, sans balises ni entités HTML. */
