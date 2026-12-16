@@ -162,6 +162,7 @@ describe('Réaction', () => {
 
   it('Réaction à une instance de blessures d’un effet : Point faible → Sixième sens', () => {
     let s = game([ellana, ellana], [byId('ELL-DAG-05'), byId('custom-1793828642387')]);
+    s.players[1].spire = 1;
     const sens = s.players[1].deck.find(u => defOf(s, u).id === 'custom-1793828642387')!;
     s = act(s, { type: 'MOVE', uid: sens, to: 'hand' });
     [s] = play(s, 0, 'ELL-DAG-05');
@@ -441,7 +442,7 @@ describe('Correctifs Ts’lich / Foudre', () => {
     for (let n = 0; n < 3; n++) { s = act(s, { type: 'END_TURN', discard: s.players[s.active].hand.slice(6) }); s = passWhile(s); }
     const before = s.players[1].spire;
     expect(s.active).toBe(1);
-    expect(before).toBe(1);
+    expect(before).toBe(0);
     expect(s.players[1].verrou).toBe(2);
   });
 

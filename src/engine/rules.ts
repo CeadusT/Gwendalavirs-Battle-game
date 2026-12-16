@@ -10,7 +10,7 @@ export const RULES = {
   /** Cartes piochées au début de son PREMIER tour : [premier joueur, second joueur]. */
   firstTurnDraw: [0, 2],
   /** Spire de départ : [premier joueur, second joueur]. */
-  startingSpire: [0, 1],
+  startingSpire: [0, 0],
   /** Cartes qu'on peut changer au mulligan. */
   mulliganMax: 3,
   /** Cartes piochées au début de chaque tour (à partir de son deuxième tour). */
