@@ -61,7 +61,7 @@ describe('Dagues', () => {
     expect((s.played ?? []).map(e => e.how)).toEqual(['ability', 'sacrifice']);
   });
 
-  it('Dague Marchombre (Spire paire) : elle détruit un personnage → 2 jetons Dague', () => {
+  it('Dague Marchombre (Spire paire) : elle détruit un personnage → Finesse 2 (2 jetons Dague)', () => {
     let s = game([ellana, ellana]);
     s.players[0].spire = 2;
     const d = createToken(s, 0, byId('ELL-DAG-02'))!;
@@ -73,6 +73,7 @@ describe('Dagues', () => {
     s = choose(s, 1); // Finesse 1 : sacrifier
     s = choose(s, { kind: 'card', uid: d });
     s = choose(s, { kind: 'card', uid: victim });
+    s = choose(s, 0); // Finesse 2 : créer
     expect(s.players[0].board.filter(u => defOf(s, u).id === DAGUE)).toHaveLength(2);
   });
 
@@ -190,7 +191,7 @@ describe('Réaction', () => {
     const b = s.players[1].deck.find(u => defOf(s, u).id === 'custom-1796573889805')!;
     s = act(s, { type: 'MOVE', uid: b, to: 'hand' });
     s.players[1].spire = 1;
-    const att = enemyChar(s, 0, 3, 2);
+    const att = enemyChar(s, 0, 3, 1); // 1 blessure : Blocage précis la prévient en entier
     s.cards[att].enteredOnTurn = 0;
     const sp = s.players[0].spire;
     s = act(s, { type: 'ATTACK', attacker: att, target: { kind: 'hero', player: 1 } });
@@ -375,7 +376,7 @@ describe('Sabre d’Edwin', () => {
     expect(s.players[0].board.map(u => defOf(s, u).name)).toEqual(['Sabre d\'Edwin Til\' Illan']);
     expect(s.players[0].heroAttached ?? []).toHaveLength(0);
     s = act(s, { type: 'HERO_POWER', player: 0 });
-    expect(s.players[0].heroAttackBonus).toBe(2);
+    expect(s.players[0].heroAttackBonus).toBe(3);
     expect(s.players[0].heroNoRiposteTurn).toBe(s.turn);
   });
 });
@@ -493,7 +494,8 @@ describe('retours du 14 décembre', () => {
     s = choose(s, { kind: 'card', uid: d });
     s = choose(s, { kind: 'hero', player: 1 });
     expect(s.players[1].heroHealth).toBe(s.players[1].heroMaxHealth - 2);
-    if (s.resolving) s = choose(s, { kind: 'card', uid: foe });
+    if (s.resolving) s = choose(s, [foe]); // l'adversaire choisit (ce n'est pas un ciblage)
+    expect(s.cards[foe]?.zone ?? 'discard').not.toBe('board');
   });
 
   it('une Dague ne peut pas viser un personnage Inciblable', () => {
@@ -542,5 +544,112 @@ describe('Spire 6', () => {
     expect(applyAction(s, { type: 'ATTACK', attacker: att, target: { kind: 'hero', player: 1 } }).error).toMatch(/Ultime/);
     expect(applyAction(s, { type: 'HERO_POWER', player: 0 }).error).toMatch(/Ultime/);
     expect(applyAction(s, { type: 'END_TURN' }).error).toMatch(/Ultime/);
+  });
+});
+
+describe('rapport de bugs du 16 décembre', () => {
+  it('1 · Ts’lich du Verrou (jeton) ne se joue pas depuis la main', () => {
+    let s = game([tslich, ellana], [byId('tslich-avatar-token-v1')]);
+    const t = s.players[0].deck.find(u => defOf(s, u).id === 'tslich-avatar-token-v1');
+    if (!t) return; // déjà retiré du deck
+    s = act(s, { type: 'MOVE', uid: t, to: 'hand' });
+    expect(applyAction(s, { type: 'PLAY_CARD', uid: t }).error).toMatch(/jeton/);
+  });
+
+  it('2 · Ellana Caldin esquive aussi une capacité adverse (Bjorn)', () => {
+    let s = game([ellana, ellana]);
+    const bjorn = createToken(s, 0, byId('MA-089'))!;
+    s.cards[bjorn].enteredOnTurn = 0;
+    // Ellana comme vraie carte en jeu (un jeton disparaîtrait en remontant en main).
+    const ell = s.players[1].deck[0];
+    s.defs[s.cards[ell].defId] = byId('custom-1796926822466');
+    s.players[1].deck.shift(); s.players[1].board.push(ell); Object.assign(s.cards[ell], { zone: 'board', exhausted: false, enteredOnTurn: 0 });
+    s = act(s, { type: 'ABILITY', uid: bjorn, index: 0 });
+    s = choose(s, { kind: 'card', uid: ell });
+    expect(s.resolving?.ask.player).toBe(1);
+    s = choose(s, true);
+    while (s.resolving) s = choose(s, s.resolving.ask.kind === 'option' ? 2 : null);
+    expect(s.cards[ell].zone).toBe('hand');
+  });
+
+  it('4 · Fermière amicale se redresse sur un effet Hautes Spires', () => {
+    let s = game([ellana, ellana], [byId('MA-030')]);
+    s.players[0].spire = 4;
+    const f = createToken(s, 0, byId('custom-1796923377663'))!;
+    s.cards[f].exhausted = true;
+    [s] = play(s, 0, 'MA-030');
+    while (s.resolving) s = choose(s, { kind: 'hero', player: 1 });
+    expect(s.cards[f].exhausted).toBe(false);
+    expect(s.cards[f].noAttackTurn).toBe(s.turn);
+  });
+
+  it('5 · Torche infinie (copie en jeu) : Flammèche +1', () => {
+    let s = game([ellana, ellana], [byId('MA-002')]);
+    createToken(s, 0, { ...byId('custom-1796937165561'), id: 'custom-1796937165561-copie' });
+    [s] = play(s, 0, 'MA-002');
+    s = passWhile(choose(s, { kind: 'hero', player: 1 }));
+    expect(s.players[1].heroHealth).toBe(s.players[1].heroMaxHealth - 2);
+  });
+
+  it('7 · Robin des Bois pioche s’il tue en ripostant', () => {
+    let s = game([ellana, ellana]);
+    const robin = createToken(s, 1, { ...byId('custom-1793569815343'), attack: 3, health: 5 })!;
+    s.cards[robin].exhausted = true;
+    const att = enemyChar(s, 0, 2, 1);
+    s.cards[att].enteredOnTurn = 0;
+    const hand = s.players[1].hand.length;
+    s = passWhile(act(s, { type: 'ATTACK', attacker: att, target: { kind: 'card', uid: robin } }));
+    expect(s.players[1].hand.length).toBe(hand + 1);
+  });
+
+  it('9 · Sapience Dévorante : pas de réponse à Sapience elle-même, ni de capacité rapide', () => {
+    let s = game([ellana, ellana], [byId('custom-1793622338734'), byId('custom-1793828642387')]);
+    s.players[0].spire = 1;
+    const sens = s.players[1].deck.find(u => defOf(s, u).id === 'custom-1793828642387')!;
+    s = act(s, { type: 'MOVE', uid: sens, to: 'hand' });
+    const sai = createToken(s, 1, byId('custom-1796925962986'))!;
+    s.cards[sai].enteredOnTurn = 0;
+    [s] = play(s, 0, 'custom-1793622338734');
+    s = passWhile(s);
+    expect(s.players[1].heroHealth).toBe(s.players[1].heroMaxHealth - 2);
+    expect(abilitiesOf(s, sai).every(a => !!a.reason)).toBe(true);
+  });
+
+  it('12 · Aide des rêveurs : seul le Héros protégé ne descend pas sous 1 PV', () => {
+    let s = game([ellana, ellana], [byId('ewilan-arc-electrique-v1')]);
+    const p = s.players[1];
+    p.minOneTurn = s.turn; p.minOneKey = 'h1';
+    const ally = enemyChar(s, 1, 1);
+    [s] = play(s, 0, 'ewilan-arc-electrique-v1');
+    s = passWhile(s);
+    expect(s.cards[ally]?.zone ?? 'gone').not.toBe('board');
+  });
+
+  it('16 · Sphère graphe ts’lich : mode pioche même terrain plein', () => {
+    let s = game([tslich, ellana], [byId('tslich-sphere-graphe-v1')]);
+    createToken(s, 0, byId('tslich-sphere-graphe-v1'));
+    for (let i = 0; i < 5; i++) enemyChar(s, 0, 2);
+    const hand = s.players[0].hand.length;
+    [s] = play(s, 0, 'tslich-sphere-graphe-v1');
+    s = passWhile(s);
+    expect(s.players[0].board).toHaveLength(6);
+    expect(s.players[0].hand.length).toBe(hand + 1 - 1 + 1); // jouée depuis la main (−1 après MOVE), +1 pioche
+  });
+
+  it('Q1 · une légendaire ne se joue pas depuis la main', () => {
+    let s = game([ellana, ellana], [byId('custom-1796938625280')]);
+    const art = s.players[0].deck.find(u => defOf(s, u).id === 'custom-1796938625280');
+    if (!art) return;
+    s = act(s, { type: 'MOVE', uid: art, to: 'hand' });
+    expect(applyAction(s, { type: 'PLAY_CARD', uid: art }).error).toMatch(/Ultime/);
+  });
+
+  it('Q6 · Coureur des toits joué en Spire paire : renvoie une autre carte', () => {
+    let s = game([ellana, ellana], [byId('MAR-MVT-01')]);
+    s.players[0].spire = 2;
+    const other = enemyChar(s, 0, 2);
+    [s] = play(s, 0, 'MAR-MVT-01');
+    s = choose(s, { kind: 'card', uid: other });
+    expect(s.cards[other]?.zone ?? 'gone').not.toBe('board');
   });
 });

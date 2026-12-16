@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import type { CardDef, DeckList } from '../engine/types';
-import { RULES } from '../engine/rules';
+import { RULES, TOKEN_ONLY } from '../engine/rules';
 import { SET1_CARDS, SET1_NAME } from '../data/pool';
 import { loadImportedDecks } from '../data/deckStore';
 import { CardView } from './CardView';
@@ -40,7 +40,7 @@ export function DeckEditor({ initial, onSave, onCancel }: Props) {
       for (const e of deck.cards) if (!all.has(e.card.id)) all.set(e.card.id, e.card);
       if (deck.hero && !all.has(deck.hero.id)) all.set(deck.hero.id, deck.hero);
     }
-    return [...all.values()].filter(c => !isToken(c));
+    return [...all.values()].filter(c => !isToken(c) && !TOKEN_ONLY.has(c.id));
   }, [initial]);
   const byId = useMemo(() => new Map(pool.map(c => [c.id, c])), [pool]);
   const [name, setName] = useState(initial?.name ?? 'Nouveau deck');

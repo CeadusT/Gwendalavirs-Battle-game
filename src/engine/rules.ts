@@ -54,3 +54,8 @@ export function typeCategory(type: string): Category {
 }
 
 export const HERO_TYPE = 'Héros';
+
+/** Cartes qui ne sont que des jetons (créées par d'autres cartes) : jamais dans un deck. */
+export const TOKEN_ONLY = new Set(['tslich-avatar-token-v1']);
+/** Légendaires maximum dans un deck (elles forment l'Imagination). */
+export const MAX_LEGENDS = 3;

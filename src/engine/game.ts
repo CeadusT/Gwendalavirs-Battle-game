@@ -7,7 +7,8 @@
 import type { Action, ActionResult, Attacker, CardDef, DeckList, GameState, PlayerIndex, PlayerState, Target } from './types';
 import { HERO_ATTACKER } from './types';
 import { HERO_TYPE, RULES } from './rules';
-import { activeText, cardKeywords, isLegendDef, plainText } from './keywords';
+import { activeText, cardKeywords, isLegendDef } from './keywords';
+import { TOKEN_ONLY } from './rules';
 import { shuffle } from './rng';
 import {
   attackOf, categoryOf, changeSpire, checkDeaths, clampSpire, costOf, dealDamage, defOf, drawCards, emit, enterBoard, hasKeyword, healHero,
@@ -41,9 +42,12 @@ export function cannotPlayReason(state: GameState, uid: string): string | null {
   }
   if (card.owner !== state.active && !quickNow(state, uid)) return "Ce n'est pas ton tour (seules les cartes Réaction se jouent pendant le tour adverse).";
   const player = state.players[card.owner];
+  // Une légendaire ne se joue qu'en Ultime ; un jeton (Ts'lich du Verrou) ne se joue jamais depuis la main.
+  if (isLegendDef(def)) return 'Une légendaire ne se joue qu’en Ultime, depuis ton Imagination.';
+  if (TOKEN_ONLY.has(def.id)) return 'C’est un jeton : il est créé par une autre carte.';
   const keywords = cardKeywords(def, player.spire);
   const permanent = categoryOf(def) !== 'drawing' || keywords.includes('Éternel');
-  if (categoryOf(def) !== 'drawing' && boardUsed(state, card.owner) >= RULES.boardSlots) return `Ton terrain est plein (${RULES.boardSlots} emplacements).`;
+  if (categoryOf(def) !== 'drawing' && boardUsed(state, card.owner) >= RULES.boardSlots && !scriptOf(def)?.leavesWhenFull?.(state, uid)) return `Ton terrain est plein (${RULES.boardSlots} emplacements).`;
   if (permanent && def.unique && player.board.some(u => state.cards[u].defId === card.defId)) return `${def.name} est unique : un exemplaire est déjà sur le terrain.`;
   // Spire 6 : l'Ultime d'abord (les cartes de la main attendent).
   if (mustPlayUltimate(state, card.owner)) return ULTIMATE_FIRST;
@@ -283,17 +287,6 @@ function applyRaw(previous: GameState, action: Action): ActionResult {
         player.tiersCount += 1;
       }
       // Maître Carboist : un effet « ➔ Spire N » (à numéro) qui s'active → +1 PV par Carboist.
-      // Effet « ➔ Spire N » activé : Maître Carboist (Basses Spires, +1 PV) et Fermière amicale (se redresse).
-      if ([...plainText(def.text).matchAll(/➔\s*Spires?\s+(\d)/gi)].some(m => Number(m[1]) === player.spire)) {
-        for (const u of [...player.board]) {
-          if (!state.cards[u]) continue;
-          if (defOf(state, u).id === 'custom-1796923377663' && state.cards[u].exhausted) {
-            state.cards[u].exhausted = false;
-            state.cards[u].noAttackTurn = state.turn;
-            log(state, card.owner, 'play', 'Fermière amicale se redresse (elle ne peut plus attaquer ce tour-ci).');
-          }
-        }
-      }
       const responding = state.pending?.kind === 'respond' && card.owner === state.pending.defender;
       log(state, card.owner, 'play', `${player.name} joue ${def.name}${cost ? ` (${cost} volonté, reste ${manaAvailable(state, card.owner)})` : ''}, à la Spire ${player.spire}${responding ? ', en réponse' : ''}.`, { refs: [action.uid] });
       record(state, card.owner, card.defId, 'card');
@@ -373,6 +366,7 @@ function applyRaw(previous: GameState, action: Action): ActionResult {
       if (action.uid) {
         state.cards[action.uid].exhausted = true;
         log(state, pending.defender, 'attack', `${defOf(state, action.uid).name} intercepte l’attaque !`);
+        emit(state, { type: 'intercepted', player: pending.defender, uid: action.uid, defId: state.cards[action.uid].defId });
         resolveAttack(state, pending.attacker, { kind: 'card', uid: action.uid });
       } else {
         resolveAttack(state, pending.attacker, { kind: 'hero', player: pending.defender });
@@ -661,7 +655,7 @@ function fight(state: GameState, attacker: Attacker, target: Target) {
   state.logDepth = prevDepth;
   // Une arme perd 1 point de durabilité à chaque attaque du Héros.
   if (byHero) for (const uid of weaponsOf(state, me)) if (attackOf(state, uid) > 0) state.cards[uid].damage += 1;
-  checkDeaths(state, { attacker, player: me });
+  checkDeaths(state, { attacker, player: me, defender: target.kind === 'card' ? target.uid : undefined });
   // Ceux qui survivent au combat (Coureur des toits).
   for (const uid of [attacker, target.kind === 'card' ? target.uid : null]) {
     if (uid && uid !== HERO_ATTACKER && state.cards[uid]?.zone === 'board') emit(state, { type: 'fought', player: state.cards[uid].owner, uid, defId: state.cards[uid].defId });
@@ -671,6 +665,17 @@ function fight(state: GameState, attacker: Attacker, target: Target) {
 /** Fin du tour : bonus « jusqu'à la fin du tour » retirés, Vigueur et Maniel se redressent. */
 function endOfTurnCleanup(state: GameState, me: PlayerIndex) {
   const p = state.players[me];
+  // Héros de la Dame : il quitte l'Imagination et revient épuisé dans la Réalité.
+  for (const uid of [...p.mana]) {
+    const card = state.cards[uid];
+    if (card.backToRealityTurn !== undefined && card.backToRealityTurn <= state.turn) {
+      card.backToRealityTurn = undefined;
+      if (boardUsed(state, me) >= RULES.boardSlots) { moveTo(state, card, 'discard'); log(state, me, 'play', `Terrain plein : ${defOf(state, uid).name} part à la défausse.`); continue; }
+      moveTo(state, card, 'board');
+      card.exhausted = true;
+      log(state, me, 'play', `${defOf(state, uid).name} revient épuisé dans la Réalité.`);
+    }
+  }
   p.heroAttackBonus = 0;
   for (const card of Object.values(state.cards)) {
     card.mods = card.mods.filter(m => m.until > state.turn);

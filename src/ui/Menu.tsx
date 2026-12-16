@@ -4,6 +4,7 @@ import { deckSize, parseDeckFile } from '../engine/cards';
 import { DEMO_DECKS } from '../data/demoDecks';
 import { loadImportedDecks, loadMenuChoice, saveImportedDecks, saveMenuChoice } from '../data/deckStore';
 import { CardView } from './CardView';
+import { deckProblem } from '../data/pool';
 import { PlaymatPicker } from './playmat';
 import { importLibraryImages, imageCount, useImagesVersion } from '../data/images';
 
@@ -117,10 +118,14 @@ export function Menu({ initial, onStart, onOnline, onEditDeck, onLibrary }: Prop
     setChoice(c => c.map(i => (i === index ? 0 : i > index ? i - 1 : i)) as [number, number]);
   };
 
-  const start = () => onStart({
-    players: [{ name: names[0].trim() || 'Joueur 1', deck: decks[choice[0]] }, { name: names[1].trim() || 'Joueur 2', deck: decks[choice[1]] }],
-    hotseat,
-  });
+  const start = () => {
+    const problem = deckProblem(decks[choice[0]]) ?? deckProblem(decks[choice[1]]);
+    if (problem) return setMessage(problem);
+    onStart({
+      players: [{ name: names[0].trim() || 'Joueur 1', deck: decks[choice[0]] }, { name: names[1].trim() || 'Joueur 2', deck: decks[choice[1]] }],
+      hotseat,
+    });
+  };
 
   return (
     <div className="menu">
@@ -215,7 +220,7 @@ export function Menu({ initial, onStart, onOnline, onEditDeck, onLibrary }: Prop
           <h2>Jouer en ligne</h2>
           <p className="menu-hint">Avec le nom et le deck du joueur 1. L’hôte reçoit un code et le donne à son adversaire, qui le tape ici.</p>
           <div className="row-online">
-            <button className="btn btn-primary" onClick={() => onOnline({ mode: 'host', name: names[0].trim() || 'Joueur 1', deck: decks[choice[0]] })}>Héberger une partie</button>
+            <button className="btn btn-primary" onClick={() => { const pb = deckProblem(decks[choice[0]]); if (pb) return setMessage(pb); onOnline({ mode: 'host', name: names[0].trim() || 'Joueur 1', deck: decks[choice[0]] }); }}>Héberger une partie</button>
             <span>ou</span>
             <input className="code" placeholder="CODE" value={code} maxLength={8} onChange={e => setCode(e.target.value)}
               onKeyDown={e => e.key === 'Enter' && code.trim() && onOnline({ mode: 'join', code, name: names[0].trim() || 'Joueur 1', deck: decks[choice[0]] })} />

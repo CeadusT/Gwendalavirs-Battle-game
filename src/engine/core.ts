@@ -17,7 +17,7 @@ const ZONES = ['deck', 'hand', 'board', 'mana', 'discard', 'aside'] as const;
 
 export interface GameEvent {
   type: 'spireChanged' | 'died' | 'dealtDamage' | 'attacked' | 'played' | 'entered' | 'discarded' | 'killed' | 'targetedMana' | 'touchedSpire' | 'prevented' | 'heroDamaged'
-    | 'engagedEnemy' | 'bounced' | 'turnStart' | 'fought' | 'sacrificed';
+    | 'engagedEnemy' | 'bounced' | 'turnStart' | 'fought' | 'sacrificed' | 'spireEffect' | 'intercepted';
   player: PlayerIndex;      // joueur concerné (qui change de Spire, propriétaire de la carte…)
   uid?: string;
   defId?: string;
@@ -313,6 +313,8 @@ export function dealDamage(state: GameState, target: Target, amount: number, opt
     // Une prévention couvre une seule instance de blessures : le reste disparaît
     // (sauf Forteresse imprenable, active jusqu'au prochain tour de son joueur).
     if (!op.fortress) op.prevent = 0;
+    // Aide des rêveurs d'Ondiane : c'est la cible de CES blessures prévenues qui ne descend pas sous 1 PV.
+    if ((op.minOneTurn ?? 0) === state.turn && !op.minOneKey) op.minOneKey = target.kind === 'hero' ? `h${target.player}` : target.uid;
     // Blocage précis : exactement 2 blessures prévenues → son effet de Spire impaire.
     if (all && op.blocage && op.blocage.turn === state.turn) {
       state.queue.push({ kind: 'trigger', player: owner, uid: null, defId: op.blocage.defId, spire: op.spire, event: 'prevented', data: { event: { type: 'prevented', player: owner } } });
@@ -330,14 +332,14 @@ export function dealDamage(state: GameState, target: Target, amount: number, opt
     if (absorbed) why.push(`bouclier −${absorbed}`);
     const before = op.heroHealth;
     op.heroHealth -= rest;
-    if ((op.minOneTurn ?? 0) === state.turn && op.heroHealth < 1) op.heroHealth = 1; // Aide des rêveurs
+    if ((op.minOneTurn ?? 0) === state.turn && op.minOneKey === `h${target.player}` && op.heroHealth < 1) op.heroHealth = 1; // Aide des rêveurs
     if (rest > 0) emit(state, { type: 'heroDamaged', player: owner, amount: rest, uid: opts.source ?? undefined });
     logDamage(state, owner, reason, tName, tKey, initial, rest, why, `${before} → ${op.heroHealth} PV`, opts.source);
     checkHeroes(state);
   } else {
     const before = healthOf(state, target.uid);
     state.cards[target.uid].damage += value;
-    if ((op.minOneTurn ?? 0) === state.turn && healthOf(state, target.uid) < 1) state.cards[target.uid].damage -= 1 - healthOf(state, target.uid);
+    if ((op.minOneTurn ?? 0) === state.turn && op.minOneKey === target.uid && healthOf(state, target.uid) < 1) state.cards[target.uid].damage -= 1 - healthOf(state, target.uid);
     logDamage(state, owner, reason, tName, tKey, initial, value, why, `${before} → ${Math.max(0, healthOf(state, target.uid))} PV`, opts.source);
   }
   if (value > 0 && opts.source) emit(state, { type: 'dealtDamage', player: opts.by ?? owner, uid: opts.source, amount: value, other: target.kind === 'card' ? target.uid : undefined });
@@ -378,7 +380,7 @@ export function healHero(state: GameState, player: PlayerIndex, amount: number) 
 }
 
 /** Les Personnages sans PV restants et les armes sans durabilité partent à la défausse. */
-export function checkDeaths(state: GameState, killer?: { attacker: Attacker; player: PlayerIndex }) {
+export function checkDeaths(state: GameState, killer?: { attacker: Attacker; player: PlayerIndex; defender?: string }) {
   for (const p of state.players) {
     for (const uid of p.board.slice()) {
       if (!state.cards[uid]) continue;
@@ -387,6 +389,11 @@ export function checkDeaths(state: GameState, killer?: { attacker: Attacker; pla
         const survived = killer && killer.attacker !== HERO_ATTACKER && killer.attacker !== uid && state.cards[killer.attacker]?.zone === 'board' && healthOf(state, killer.attacker) > 0;
         destroyCard(state, uid, killer?.player);
         if (killer && killer.attacker !== uid) emit(state, { type: 'killed', player: killer.player, uid: killer.attacker === HERO_ATTACKER ? undefined : killer.attacker, other: uid, amount: survived ? 1 : 0 });
+        // Riposte : le défenseur a tué l'attaquant (Robin des Bois, Maniel…).
+        else if (killer && killer.attacker === uid && killer.defender && state.cards[killer.defender]?.zone === 'board') {
+          const d = killer.defender;
+          emit(state, { type: 'killed', player: state.cards[d].owner, uid: d, other: uid, amount: healthOf(state, d) > 0 ? 1 : 0 });
+        }
       }
     }
   }

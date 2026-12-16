@@ -73,11 +73,21 @@ export class Ctx {
     if (this.ref.uid && this.s.cards[this.ref.uid]?.noTiersTurn === this.s.turn) return false;
     return !lock || lock.until < this.s.turn || lock.level !== this.spire;
   }
-  get even() { return this.tiersOn && this.spire % 2 === 0; }
-  get odd() { return this.tiersOn && this.spire % 2 === 1; }
-  get low() { return this.tiersOn && this.spire <= 2; }
-  get high() { return this.tiersOn && this.spire >= 3; }
-  at(n: number) { return this.tiersOn && this.spire === n; }
+  get even() { return this.tier(this.spire % 2 === 0); }
+  get odd() { return this.tier(this.spire % 2 === 1); }
+  get low() { return this.tier(this.spire <= 2); }
+  get high() { return this.tier(this.spire >= 3 && this.spire <= 5); }
+  at(n: number) { return this.tier(this.spire === n); }
+  /** Un palier « Spire » est vérifié : s'il s'active, c'est un « effet Spire » (Fermière amicale…), compté une fois par effet. */
+  private tierDone = false;
+  private tier(match: boolean) {
+    const on = this.tiersOn && match;
+    if (on && !this.tierDone && this.ref.kind !== 'combat') {
+      this.tierDone = true;
+      hooks.onEvent(this.s, { type: 'spireEffect', player: this.me, uid: this.ref.uid ?? undefined, defId: this.ref.defId ?? undefined });
+    }
+    return on;
+  }
   /** La source est un Dessin (pour Hiatus, Inciblable et l'Interception). */
   get fromDrawing() { return !!this.def && categoryOf(this.def) === 'drawing' && this.ref.kind !== 'ability'; }
   get enemyHero(): Target { return { kind: 'hero', player: this.opp }; }
@@ -167,12 +177,14 @@ export class Ctx {
   /** Ellana Caldin : ciblée par un Dessin adverse, son propriétaire peut la renvoyer en main (l'effet la rate). */
   private dodged(uid: string): boolean {
     const card = this.s.cards[uid];
-    if (!card || card.zone !== 'board' || card.owner === this.me || !this.fromDrawing) return false;
+    // Ellana Caldin : ciblée par n'importe quel effet adverse (Dessin, capacité, déclencheur).
+    if (!card || card.zone !== 'board' || card.owner === this.me) return false;
     if (!scriptOf(defOf(this.s, uid))?.dodgeWhenTargeted) return false;
     const answer = this.ask({ player: card.owner, prompt: `${this.name} vise ${defOf(this.s, uid).name} : la renvoyer en main ?`, kind: 'confirm' });
     if (answer !== true) return false;
+    const name = defOf(this.s, uid).name;
     this.bounce(uid);
-    this.log(`${defOf(this.s, uid).name} esquive et remonte en main.`);
+    this.log(`${name} esquive et remonte en main.`);
     return true;
   }
 
@@ -201,7 +213,7 @@ export class Ctx {
     // Brasier : vos Flammèche infligent 1 blessure de plus ce tour.
     if (/^flamm[èe]che/i.test(this.def?.name ?? '') && this.s.players[this.me].flammecheBonusTurn === this.s.turn) amount += 1;
     // Torche infinie : vos Flammèches et Brasiers infligent 1 blessure de plus.
-    if (/^(flamm[èe]che|brasier)/i.test(this.def?.name ?? '') && this.board(this.me).some(u => defOf(this.s, u).id === 'custom-1796937165561')) amount += 1;
+    if (/^(flamm[èe]che|brasier)/i.test(this.def?.name ?? '') && this.board(this.me).some(u => defOf(this.s, u).id.startsWith('custom-1796937165561'))) amount += 1;
     // Rapide : le joueur visé peut répondre à toute instance de blessures.
     const victim = target.kind === 'hero' ? target.player : this.s.cards[target.uid]?.owner;
     if (!noRespond && victim !== undefined) {
@@ -219,6 +231,7 @@ export class Ctx {
           const uid = interceptors[choice];
           this.s.cards[uid].exhausted = true;
           log(this.s, this.opp, 'attack', `${this.cardName(uid)} intercepte ${this.name} !`);
+          hooks.onEvent(this.s, { type: 'intercepted', player: this.opp, uid, defId: this.s.cards[uid].defId });
           t = { kind: 'card', uid };
         }
       }
@@ -406,7 +419,17 @@ export class Ctx {
   }
   /** Signale qu'une carte de l'Imagination (zone de mana) adverse est ciblée (Héros Ts'lich). */
   targetedMana() { hooks.onEvent(this.s, { type: 'targetedMana', player: this.opp, byPlayer: this.me }); }
-  move(uid: string, zone: 'hand' | 'deck' | 'discard') { moveTo(this.s, this.s.cards[uid], zone); }
+  move(uid: string, zone: 'hand' | 'deck' | 'discard' | 'mana') { moveTo(this.s, this.s.cards[uid], zone); }
+  /** Renvoie une carte sous le deck de son propriétaire (un jeton disparaît). */
+  toDeckBottom(uid: string) {
+    const card = this.s.cards[uid];
+    if (!card) return;
+    const name = this.cardName(uid);
+    moveTo(this.s, card, 'deck');
+    const deck = this.s.players[card.owner].deck;
+    if (this.s.cards[uid] && deck[deck.length - 1] === uid) { deck.pop(); deck.unshift(uid); }
+    this.log(`${name} est renvoyé sous le deck de son propriétaire.`);
+  }
   /** Joue gratuitement une carte (de la main, du deck ou de la défausse). */
   playFree(uid: string) { playCardFree(this.s, uid); }
 }
@@ -648,6 +671,8 @@ export function abilityReason(state: GameState, uid: string, index: number): str
   if (state.pending && !(state.pending.kind === 'respond' && card.owner === state.pending.defender && ability.quick)) return 'Un effet est en cours.';
   if (card.owner !== state.active && !ability.quick) return "Ce n'est pas ton tour.";
   if (mustPlayUltimate(state, card.owner)) return ULTIMATE_FIRST;
+  // Sapience Dévorante : pas de Réaction ce tour, capacités rapides comprises.
+  if (ability.quick && card.owner !== state.active && (state.players[card.owner].noReactionTurn ?? 0) === state.turn) return 'Sapience Dévorante : pas de Réaction possible ce tour-ci.';
   if ((card.noAbilityTurn ?? 0) === state.turn) return 'Cette carte ne peut pas utiliser ses capacités ce tour-ci.';
   if ((ability.zone ?? 'board') !== card.zone) return 'La carte doit être en jeu.';
   const cost = ability.cost ?? {};

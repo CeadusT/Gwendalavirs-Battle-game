@@ -36,6 +36,8 @@ export interface CardScript {
   power?: { cost: number; label: string; tap?: boolean; run: (c: Ctx) => void };
   /** Ses attaques ne sont pas ripostées (Ellana Caldin). */
   noRiposte?: boolean;
+  /** Jouable même terrain plein, car elle ne restera pas en jeu (Sphère graphe ts'lich en mode pioche). */
+  leavesWhenFull?: (s: GameState, uid: string) => boolean;
   /** Légendaire qui se pose elle-même sur le terrain dans son Ultime (Jamais sans mes lames). */
   placesItself?: boolean;
   /** Ellana Caldin : ciblée par un Dessin adverse, peut remonter en main. */
@@ -144,7 +146,7 @@ function daggerStrike(c: Ctx, amount: number, opts: { tiers?: boolean; drawOnKil
   const killed = !!victim && (!s.cards[victim] || s.cards[victim].zone !== 'board');
   if (!killed) return;
   // Dague Marchombre (Spire paire) : 2 jetons Dague si elle détruit un personnage.
-  if (opts.tiers && c.even) { createDagger(c); createDagger(c); }
+  if (opts.tiers && c.even) finesse(c, 2);
   if (enemyVictim && opts.drawOnKill) c.draw(1);
 }
 
@@ -242,7 +244,7 @@ const S: Record<string, CardScript> = {
       if (created.length <= 3) for (const u of c.allies(c.me)) c.tempAtk(u, 1);
     },
   },
-  'custom-1793401145416': { play: c => { const at0 = c.at(0); const cheap = (u: string) => defOf(c.s, u).spire <= 1; const first = c.pickCard('détruis quel personnage (coût 1 ou moins) ?', { ...ANY_CHAR, test: cheap }); c.destroy(first); if (at0) c.destroy(c.pickCard('détruis un autre permanent (coût 1 ou moins).', { ...ANY_PERM, test: u => u !== first && cheap(u) })); } }, // Météore céleste
+  'custom-1793401145416': { play: c => { const at5 = c.at(5); c.destroy(c.pickCard(at5 ? 'détruis le personnage de ton choix.' : 'détruis quel personnage (coût 1 ou moins) ?', at5 ? ANY_CHAR : { ...ANY_CHAR, test: u => defOf(c.s, u).spire <= 1 })); } }, // Météore céleste
   'custom-1793555850425': { // Déluge de Flammes
     play: c => {
       c.hit(c.enemyHero, 4);
@@ -267,7 +269,7 @@ const S: Record<string, CardScript> = {
   },
   'custom-1793562429885': { play: c => c.hitAll(2, { heroes: true, allies: true }) }, // Souffle du Gardien
   'custom-1793612441590': { triggers: { discarded: { when: (_s, x) => self(x), run: c => { c.hitChosen(1); } } } }, // Compagnon de Braise
-  'custom-1793622338734': { play: c => { const odd = c.odd; c.hit(c.enemyHero, 2); if (odd) { c.s.players[c.opp].noReactionTurn = c.s.turn; c.log('Ton adversaire ne peut pas jouer de Réaction ce tour.'); } } }, // Sapience Dévorante
+  'custom-1793622338734': { play: c => { if (c.odd) { c.s.players[c.opp].noReactionTurn = c.s.turn; c.log('Ton adversaire ne peut pas jouer de Réaction ce tour.'); } c.hit(c.enemyHero, 2); } }, // Sapience Dévorante (le blocage passe avant les blessures)
   'custom-1794130424116': { // À tout prix
     play: c => {
       const uid = c.pickCard('quelle légendaire retourner face cachée ?', { heroes: 'none', side: 'mine', kind: 'mana', test: u => !c.s.cards[u].flipped && isLegendDef(defOf(c.s, u)) });
@@ -281,7 +283,7 @@ const S: Record<string, CardScript> = {
 
   /* ---------------- Eau (Bleu) ---------------- */
   'MA-022': { play: c => c.hit(c.enemyHero, Math.max(0, 4 - c.spire)) }, // Courant rebelle
-  'MA-029': { play: c => { const at4 = c.at(4); c.spireBy(-1); if (at4) { c.spireBy(-2, c.me); c.spireBy(-2, c.opp); } } }, // Mer calme
+  'MA-029': { play: c => { const at4 = c.at(4); c.spireBy(-1, c.me); c.spireBy(-1, c.opp); if (at4) { c.spireBy(-2, c.me); c.spireBy(-2, c.opp); } } }, // Mer calme
   'MA-030': { play: c => { if (c.high) c.hitChosen(2); } }, // Pris dans les courants (Hautes Spires)
   'MA-092': { // Maniel
     staticBonus: (s, uid) => (ownerSpire(s, uid) % 2 === 0 ? { atk: 1, hp: 1 } : {}),
@@ -333,7 +335,7 @@ const S: Record<string, CardScript> = {
     },
   },
   'custom-1793713012475': { play: c => { if (c.at(2)) c.hitChosen(2); } }, // Nuage Farceur
-  'custom-1795778023774': { play: c => { const at0 = c.at(0); c.prevent(1); if (at0) { c.s.players[c.me].minOneTurn = c.s.turn; c.log('Jusqu’à la fin du tour, ton Héros et tes personnages ne descendent pas sous 1 PV.'); } } }, // Aide des rêveurs d'Ondiane
+  'custom-1795778023774': { play: c => { const at0 = c.at(0); c.prevent(1); if (at0) { const p = c.s.players[c.me]; p.minOneTurn = c.s.turn; p.minOneKey = undefined; c.log('Jusqu’à la fin du tour, la cible des blessures prévenues ne descend pas sous 1 PV.'); } } }, // Aide des rêveurs d'Ondiane
   'custom-1796497257293': { play: c => c.draw(1) }, // Fragment d'Éther
   'custom-1794090096285': { manual: 'Cette carte n’a pas de texte dans le deckbuilder.' }, // Franchir l'avalanche
 
@@ -357,7 +359,7 @@ const S: Record<string, CardScript> = {
     },
   },
   'custom-1793565060123': { play: c => c.bounce(c.pickCard('renvoie un permanent que tu contrôles en main.', MY_PERM)) }, // Vent désorientant
-  'custom-1793569815343': { triggers: { killed: { when: (_s, x) => self(x) && x.event.amount === 1, run: c => c.draw(1) } } }, // Robin des Bois
+  'custom-1793569815343': { triggers: { killed: { when: (_s, x) => self(x), run: c => c.draw(1) } } }, // Robin des Bois : s'il tue un personnage (en attaquant ou en ripostant), pioche
   'custom-1793612084441': { play: c => { c.s.players[c.me].freePlayTurn = c.s.turn; c.log('Les cartes de ta main sont gratuites jusqu’à la fin du tour.'); } }, // Héritage d'Ellundril
   'custom-1793612908925': { abilities: [{ label: 'Héros +1 ATK, sans riposte', cost: tapSelf, run: c => { c.heroAtk(1); c.s.players[c.me].heroNoRiposteTurn = c.s.turn; } }] }, // Gant d'Ambarinal
   'custom-1793614893355': { // Droit à la Gorge : on choisit d'abord le camp
@@ -395,7 +397,7 @@ const S: Record<string, CardScript> = {
   'custom-1794130432812': { play: c => { const uid = c.pickCard('quel allié ? Tu te places sur la Spire égale à son ATK.', MY_CHAR); if (uid) c.spireTo(attackOf(c.s, uid)); } }, // Lien naturel
   'custom-1794253465480': { // Fumigènes (Objet) : permanents inciblables, sacrifié au début de mon prochain tour
     play: c => { c.s.players[c.me].untargetableUntil = untilMyNextTurn(c.s, c.me); c.log('Tes permanents ne peuvent pas être ciblés jusqu’à ton prochain tour.'); },
-    triggers: { turnStart: { when: (s, x) => x.event.player === x.owner && !!x.uid && s.cards[x.uid]?.zone === 'board', run: c => { if (c.uid) { c.log('Fumigènes se dissipe.'); c.destroy(c.uid); } } } },
+    triggers: { turnStart: { when: (s, x) => x.event.player === x.owner && !!x.uid && s.cards[x.uid]?.zone === 'board', run: c => { if (c.uid) { c.log('Fumigènes se dissipe.'); sacrificePermanent(c, c.uid); } } } },
   },
   'custom-1795880562343': { play: c => { const at3 = c.at(3); c.tempAtk(c.pickCard('quel personnage perd 2 ATK ?', ANY_CHAR), -2); if (at3) c.draw(1); } }, // Désarmement
 
@@ -408,7 +410,7 @@ const S: Record<string, CardScript> = {
       cost: 1, label: '+1 ATK au Héros (1 volonté)',
       run: c => {
         const sabre = c.s.players[c.me].sabre;
-        c.heroAtk(sabre ? 2 : 1);
+        c.heroAtk(sabre ? 3 : 1); // Sabre : 2 ATK supplémentaires (+3 au total)
         if (sabre) c.s.players[c.me].heroNoRiposteTurn = c.s.turn;
       },
     },
@@ -430,7 +432,7 @@ const S: Record<string, CardScript> = {
       const uid = c.pickCard('sacrifie un personnage (blessures égales à son ATK).', MY_CHAR);
       if (!uid) return;
       const atk = attackOf(c.s, uid);
-      c.destroy(uid);
+      sacrificePermanent(c, uid);
       c.hitChosen(atk);
     },
   },
@@ -461,19 +463,17 @@ const S: Record<string, CardScript> = {
   /* ---------------- Foudre (Jaune) ---------------- */
   'MA-084': { play: c => c.upOrDown(), abilities: [{ label: 'Sacrifier : prochaine blessure +1', cost: sacrificeSelf, run: c => c.damageBonus(1) }] }, // Sphère Graphe
   'proto-ewilan-v1-hero': { power: { cost: 1, label: '1 blessure (1 volonté)', run: c => { c.hitChosen(1); } } }, // Ewilan
-  'proto-ewilan-v1-salim': { // Salim : lorsqu'il attaque, on peut monter d'une Spire
+  'proto-ewilan-v1-salim': { // Salim : lorsqu'il attaque ou intercepte, on peut monter d'une Spire
     staticBonus: (s, uid) => (/camille|ewilan/i.test(heroDefOf(s, s.cards[uid].owner)?.name ?? '') ? { keywords: ['Interception'] } : {}),
-    triggers: { attacked: { when: (_s, x) => self(x), run: c => { if (c.confirm('Salim attaque : monter d’une Spire ?')) c.spireBy(1); } } },
+    triggers: {
+      attacked: { when: (_s, x) => self(x), run: c => { if (c.confirm('Salim attaque : monter d’une Spire ?')) c.spireBy(1); } },
+      intercepted: { when: (_s, x) => self(x), run: c => { if (c.confirm('Salim intercepte : monter d’une Spire ?')) c.spireBy(1); } },
+    },
   },
   'proto-ewilan-v1-etincelle': { play: c => { c.hitChosen(1); } }, // Étincelle hésitante
   'proto-ewilan-v1-foudre': { play: c => { const at3 = c.at(3); c.hit(c.enemyHero, 3); if (at3) c.spireBy(1); } }, // Foudre
   'proto-ewilan-v1-orage-camille': { play: c => c.split(c.at(4) ? 4 : 2, 2) }, // Orage Fulminant
-  'proto-ewilan-v1-signature': { // Colère Aveugle
-    play: c => {
-      c.hit(c.enemyHero, 4);
-      c.hitAll(4, { permanents: true });
-    },
-  },
+  'proto-ewilan-v1-signature': { play: c => c.hitAll(4, { allies: true }) }, // Colère Aveugle : 4 blessures à tous les personnages
   'ewilan-arc-electrique-v1': { play: c => { const at2 = c.at(2); c.hitAll(1, { allies: true }); if (at2) c.hitAll(1, { allies: true, exhaustedOnly: true }); } }, // Arc électrique
   'custom-1791474125996': { play: c => { c.hitChosen(6); } }, // Tonnerre de Zeus
   'custom-1791733290971': { abilities: [{ label: 'Monter ou descendre d’une Spire', cost: tapSelf, run: c => c.upOrDown() }] }, // Chuchoteur
@@ -514,10 +514,12 @@ const S: Record<string, CardScript> = {
   'tslich-avatar-token-v1': { locksEnemySpire: true }, // Ts'lich du Verrou : l'adversaire ne bouge plus dans les Spires
   'custom-1793994311154': { canAttackUntapped: (s, uid) => ownerSpire(s, uid) >= 3 && ownerSpire(s, uid) <= 5 }, // Ts'lich (Hautes Spires : attaque un redressé et l'engage)
   'tslich-sphere-graphe-v1': { // Sphère graphe ts'lich : une seule en jeu ; la 2e jouée part à la défausse et fait piocher
+    leavesWhenFull: (s, uid) => s.players[s.cards[uid].owner].board.some(u => defOf(s, u).id === 'tslich-sphere-graphe-v1'),
     play: c => {
-      if (!c.uid || c.s.cards[c.uid]?.zone !== 'board') return;
-      if (c.board(c.me).some(u => u !== c.uid && named(c.s, u, 'Sphère graphe ts'))) {
-        c.move(c.uid, 'discard');
+      if (!c.uid) return;
+      const other2 = c.board(c.me).some(u => u !== c.uid && named(c.s, u, 'Sphère graphe ts'));
+      if (other2) {
+        if (c.s.cards[c.uid]?.zone === 'board') c.move(c.uid, 'discard');
         c.log('Tu contrôles déjà une Sphère graphe ts’lich : celle-ci part à la défausse et tu pioches.');
         c.draw(1);
       }
@@ -554,7 +556,7 @@ const S: Record<string, CardScript> = {
   },
   'tslich-douleur-volonte-v1': { play: c => { const at3 = c.at(3); c.hitChosen(at3 ? 3 : 2); if (at3) c.upOrDown(); } }, // La douleur nourrit la Volonté
   'custom-1791476897703': { play: c => { c.s.players[c.me].spireWatch.push({ amount: 3, until: untilMyNextTurn(c.s, c.me) }); c.log('Jusqu’à ton prochain tour, chaque changement de Spire adverse lui inflige 3 blessures.'); } }, // Prison des Spires
-  'custom-1791588836135': { // Pertes Acceptables
+  'custom-1791588836135': { // Pertes Acceptables (le sacrifice adverse n'est pas un ciblage)
     play: c => {
       const at1 = c.at(1);
       c.draw(1);
@@ -562,7 +564,9 @@ const S: Record<string, CardScript> = {
       const mine = c.pickCard('sacrifie un de tes permanents.', MY_PERM);
       if (!mine) return;
       sacrificePermanent(c, mine);
-      c.destroy(c.pickCard('ton adversaire sacrifie un de ses personnages.', { ...ENEMY_CHAR, test: () => true }, false, c.opp));
+      const theirs = c.board(c.opp).filter(u => isAlly(c.s, u));
+      const [victim] = c.pickCards('sacrifie un de tes personnages.', theirs, 1, 1, c.opp);
+      if (victim) { c.destroy(victim); c.s.players[c.opp].sacrificedTurn = c.s.turn; }
     },
   },
   'custom-1791736171572': { // Asservissement
@@ -647,16 +651,15 @@ const S: Record<string, CardScript> = {
     },
   },
   'ELL-DAG-08': { play: precision, ultimate: precision }, // Précision des Marchombres
-  'MAR-MVT-01': { // Coureur des toits : s'il survit à un combat, il revient en main
+  'MAR-MVT-01': { // Coureur des toits
+    play: c => { if (!c.even) return; const o = c.pickCard('renvoyer une autre carte que tu contrôles en main ? (facultatif)', { ...MY_PERM, test: u => u !== c.uid }, true); if (o) c.bounce(o); },
     triggers: {
       fought: {
         when: (_s, x) => self(x),
         run: c => {
           if (!c.uid || c.s.cards[c.uid]?.zone !== 'board') return;
-          const even = c.s.players[c.me].spire % 2 === 0;
           c.bounce(c.uid);
           c.log('Coureur des toits revient dans ta main.');
-          if (even) { const other2 = c.pickCard('renvoyer une autre carte que tu contrôles en main ? (facultatif)', MY_PERM, true); if (other2) c.bounce(other2); }
         },
       },
     },
@@ -682,9 +685,9 @@ const S: Record<string, CardScript> = {
       c.log(`Jamais sans mes lames arrive en jeu avec ${daggers.length} Dague${daggers.length > 1 ? 's' : ''} en marqueurs.`);
     },
   },
-  'custom-1796571917269': { abilities: [{ label: 'Détruire un objet non légendaire, puis me sacrifier', cost: tapSelf, run: c => { c.destroy(c.pickCard('détruire quel objet non légendaire ?', { heroes: 'none', kind: 'object', nonLegend: true })); if (c.uid) c.destroy(c.uid); } }] }, // Marchand Malhonnête
-  'custom-1796573889805': { // Blocage précis
-    play: c => { const odd = c.odd; c.prevent(2); if (odd && c.ref.defId) c.s.players[c.me].blocage = { turn: c.s.turn, defId: c.ref.defId }; },
+  'custom-1796571917269': { abilities: [{ label: 'Détruire un objet non légendaire, puis me sacrifier', cost: tapSelf, run: c => { c.destroy(c.pickCard('détruire quel objet non légendaire ?', { heroes: 'none', kind: 'object', nonLegend: true })); if (c.uid) sacrificePermanent(c, c.uid); } }] }, // Marchand Malhonnête
+  'custom-1796573889805': { // Blocage précis : prévient UNE blessure
+    play: c => { const odd = c.odd; c.prevent(1); if (odd && c.ref.defId) c.s.players[c.me].blocage = { turn: c.s.turn, defId: c.ref.defId }; },
     triggers: {
       prevented: {
         run: c => {
@@ -789,11 +792,28 @@ const S: Record<string, CardScript> = {
   'custom-1796839006910': { play: c => { const at1 = c.at(1); c.draw(2); if (at1) c.untap(c.pickCard('redresser une carte de ton Imagination ?', { heroes: 'none', side: 'mine', kind: 'mana', exhausted: true }, true)); } }, // Classique drawspell
   'custom-1796845887910': {}, // Ewilan, the chosen one (effet géré par le moteur : Dessins Éternels gardés en jeu à la Spire 5)
   'custom-1796846979187': { play: c => { c.s.players[c.me].tripleEternal = true; c.log('L’effet de ton prochain Dessin Éternel sera triplé.'); } }, // Doppelganger
-  'custom-1796847712097': { play: c => { c.heroAtk(1); c.s.players[c.me].heroNoRiposteTurn = c.s.turn; c.s.players[c.me].heroIgnoreInterceptTurn = c.s.turn; c.log('Ce tour, les attaques de ton Héros ne sont pas ripostées et ignorent Interception.'); } }, // Dague Ellana
+  'custom-1796847712097': { // Cadeau d'une sœur
+    play: c => {
+      c.heroAtk(1);
+      c.s.players[c.me].heroNoRiposteTurn = c.s.turn;
+      c.s.players[c.me].heroIgnoreInterceptTurn = c.s.turn;
+      c.log('Ce tour, les attaques de ton Héros ne sont pas ripostées et ignorent Interception.');
+      if (!daggerCount(c.s, c.me)) return;
+      const d = pickDagger(c, 'sacrifier une Dague pour +1 ATK supplémentaire ? (facultatif)', true);
+      if (d) { sacrificeDagger(c, d); c.heroAtk(1); }
+    },
+  },
 
   /* ---------------- Nouvelles cartes (bibliothèque du 10 décembre) ---------------- */
   'custom-1796922037296': {}, // Professeur d'Al-Jeit (sans texte)
-  'custom-1796923377663': {}, // Fermière amicale (Interception ; se redresse sur un effet « ➔ Spire N » : géré par le moteur)
+  'custom-1796923377663': { // Fermière amicale : quand vous effectuez un effet Spire, elle se redresse (sans pouvoir attaquer à nouveau)
+    triggers: {
+      spireEffect: {
+        when: (s, x) => x.event.player === x.owner && !!x.uid && s.cards[x.uid]?.zone === 'board' && s.cards[x.uid].exhausted,
+        run: c => { if (!c.uid || !c.s.cards[c.uid]) return; c.untap(c.uid); c.s.cards[c.uid].noAttackTurn = c.s.turn; c.log('Fermière amicale ne peut plus attaquer ce tour-ci.'); },
+      },
+    },
+  },
   'custom-1796923914039': {}, // Mr et Mme Duciel (sans texte)
   'custom-1796925689794': {}, // Sultan et Gengis (sans texte)
   'custom-1796929446769': {}, // Ewilan Gil' Sayan (texte provisoire : sans effet)
@@ -821,9 +841,7 @@ const S: Record<string, CardScript> = {
       },
     }],
   },
-  'custom-1796926273169': { // Edwin Til' Illan : en attaquant, un Frontalier épuisé (+1/+1 en Spire 3)
-    triggers: { attacked: { when: (_s, x) => self(x), run: c => { const [t] = c.token('Frontalier'); if (!t) return; c.s.cards[t].exhausted = true; if (c.s.players[c.me].spire === 3) c.marker(t); } } },
-  },
+  'custom-1796926273169': { triggers: { attacked: { when: (_s, x) => self(x), run: c => { c.token('Frontalier'); } } } }, // Edwin Til' Illan : en attaquant, un Frontalier
   'custom-1796926822466': { // Ellana Caldin
     noRiposte: true,
     dodgeWhenTargeted: true,
@@ -878,7 +896,7 @@ const S: Record<string, CardScript> = {
   'custom-1797178037686': { play: c => { const high = c.high; c.spireBy(1, c.me); c.spireBy(1, c.opp); if (high) c.untap(c.pickCard('redresser quelle carte de ton Imagination ?', { heroes: 'none', side: 'mine', kind: 'mana', exhausted: true }, true)); } }, // Gotta go Fast
   'custom-1797178622366': { // Tu es à moi ! : copie l'Ultime d'une légendaire face visible de l'Imagination adverse
     play: c => {
-      const opts = c.s.players[c.opp].mana.filter(u => !c.s.cards[u].flipped && isLegendDef(defOf(c.s, u)) && defOf(c.s, u).id !== 'custom-1797178622366');
+      const opts = c.s.players[c.opp].mana.filter(u => !c.s.cards[u].flipped && isLegendDef(defOf(c.s, u)) && categoryOf(defOf(c.s, u)) === 'drawing' && defOf(c.s, u).id !== 'custom-1797178622366');
       if (!opts.length) return c.log('Aucune légendaire face visible chez l’adversaire.');
       const [u] = c.pickCards('copier l’effet de quelle légendaire adverse ?', opts, 1, 1);
       if (!u) return;
@@ -887,6 +905,50 @@ const S: Record<string, CardScript> = {
       if (categoryOf(def) !== 'drawing') { createToken(c.s, c.me, def); return; }
       const sc = scriptOf(def);
       (sc?.ultimate ?? sc?.play)?.(c);
+    },
+  },
+
+  /* ---------------- Bibliothèque du 16 décembre ---------------- */
+  'custom-1797416725370': { // Héros de la Dame : s'épuise pour aller dans l'Imagination (redressé), revient épuisé à la fin du tour
+    abilities: [{
+      label: 'Aller dans l’Imagination (1 volonté ce tour)', cost: tapSelf,
+      run: c => {
+        if (!c.uid || !c.s.cards[c.uid]) return;
+        const card = c.s.cards[c.uid];
+        c.move(c.uid, 'mana');
+        card.exhausted = false;
+        card.backToRealityTurn = c.s.turn;
+        c.log('Héros de la Dame rejoint ton Imagination, redressé : il revient épuisé dans la Réalité à la fin du tour.');
+      },
+    }],
+  },
+  'custom-1797417266415': { // Brûlez, traîtres ! (légendaire)
+    play: c => {
+      for (const p of [c.me, c.opp]) for (const u of [...c.board(p)]) { const cat = categoryOf(defOf(c.s, u)); if (cat === 'ally' || cat === 'object') c.destroy(u); }
+      for (const p of [c.me, c.opp]) { for (const u of [...c.s.players[p].hand]) c.discard(u); c.draw(2, p); }
+    },
+  },
+  'custom-1797287545113': { play: c => { if (!c.even) return; const o = c.pickCard('renvoyer quel objet sous le deck de son propriétaire ?', { heroes: 'none', kind: 'object' }); if (o) c.toDeckBottom(o); } }, // Pirate Aline
+  'custom-1797427079898': { // Kraken : renvoie un personnage ciblé sous le deck de son propriétaire (Spire 5 : même redressé)
+    play: c => {
+      const at5 = c.at(5);
+      const t = c.pickCard('renvoyer quel personnage sous le deck de son propriétaire ?', { ...ANY_CHAR, test: u => u !== c.uid && (at5 || c.s.cards[u].exhausted) });
+      if (t) c.toDeckBottom(t);
+    },
+  },
+  'custom-1797427410640': { // Revanche des faibles
+    play: c => {
+      const pick = c.option('choisis un effet :', ['Inverser l’ATK et les PV de tous les personnages', 'Tes personnages ont une ATK égale à leurs PV']);
+      const all = pick === 0 ? [...c.board(c.me), ...c.board(c.opp)] : c.board(c.me);
+      for (const u of all) {
+        if (!isAlly(c.s, u)) continue;
+        const card = c.s.cards[u];
+        const atk = attackOf(c.s, u);
+        const hp = healthOf(c.s, u) + card.damage;
+        if (pick === 0) card.mods.push({ atk: hp - atk, hp: atk - hp, until: c.s.turn });
+        else card.mods.push({ atk: healthOf(c.s, u) - atk, hp: 0, until: c.s.turn });
+      }
+      c.log(pick === 0 ? 'ATK et PV de tous les personnages inversés jusqu’à la fin du tour.' : 'Tes personnages ont une ATK égale à leurs PV jusqu’à la fin du tour.');
     },
   },
 

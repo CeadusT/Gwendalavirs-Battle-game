@@ -1,6 +1,8 @@
 /* Cartes livrées avec le logiciel : le set « D'un monde à l'autre » (sans illustrations). */
 
 import { normalizeCard } from '../engine/cards';
+import { TOKEN_ONLY, MAX_LEGENDS } from '../engine/rules';
+import { isLegendDef } from '../engine/keywords';
 import type { CardDef, DeckList } from '../engine/types';
 import set1 from './set1.json';
 
@@ -15,5 +17,12 @@ const freshCard = (c: CardDef): CardDef => {
   return cur ? { ...cur, image: cur.image ?? c.image } : c;
 };
 export function refreshDeck(deck: DeckList): DeckList {
-  return { ...deck, hero: deck.hero ? freshCard(deck.hero) : null, cards: deck.cards.map(e => ({ ...e, card: freshCard(e.card) })) };
+  // Les jetons (Ts'lich du Verrou) ne vont jamais dans un deck.
+  return { ...deck, hero: deck.hero ? freshCard(deck.hero) : null, cards: deck.cards.filter(e => !TOKEN_ONLY.has(e.card.id)).map(e => ({ ...e, card: freshCard(e.card) })) };
+}
+
+/** Un deck n'a pas plus de 3 légendaires (elles forment l'Imagination) : message d'erreur, ou null. */
+export function deckProblem(deck: DeckList): string | null {
+  const legends = deck.cards.reduce((n, e) => n + (isLegendDef(e.card) ? e.quantity : 0), 0);
+  return legends > MAX_LEGENDS ? `« ${deck.name} » contient ${legends} légendaires : ${MAX_LEGENDS} au maximum. Modifie le deck avant de jouer.` : null;
 }
