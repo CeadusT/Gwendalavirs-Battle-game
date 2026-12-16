@@ -1036,7 +1036,7 @@ export function GameScreen({ initial, hotseat: localHotseat, onRematch, onQuit, 
 
       {/* Défausse */}
       {discardOf !== null && (
-        <div className="overlay" onClick={() => { setDiscardOf(null); setBigCard(null); }}>
+        <div className="overlay overlay--discard" onClick={() => { setDiscardOf(null); setBigCard(null); }}>
           <div className="dialog" onClick={e => e.stopPropagation()}>
             <h2>Défausse de {state.players[discardOf].name}</h2>
             <div className="dialog-cards">
