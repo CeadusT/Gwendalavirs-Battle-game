@@ -529,3 +529,18 @@ describe('Réaction sur un personnage', () => {
     expect(applyAction(s, { type: 'PLAY_CARD', uid: sai }).error).toBeTruthy();
   });
 });
+
+describe('Spire 6', () => {
+  it('la seule action possible est de jouer un Ultime', () => {
+    let s = game([ellana, ellana], [byId('ELL-DAG-05'), byId('custom-1796938625280')]);
+    s.players[0].spire = 6;
+    const att = enemyChar(s, 0, 3, 3);
+    s.cards[att].enteredOnTurn = 0;
+    const pf = s.players[0].deck.find(u => defOf(s, u).id === 'ELL-DAG-05')!;
+    s = act(s, { type: 'MOVE', uid: pf, to: 'hand' });
+    expect(applyAction(s, { type: 'PLAY_CARD', uid: pf }).error).toMatch(/Ultime/);
+    expect(applyAction(s, { type: 'ATTACK', attacker: att, target: { kind: 'hero', player: 1 } }).error).toMatch(/Ultime/);
+    expect(applyAction(s, { type: 'HERO_POWER', player: 0 }).error).toMatch(/Ultime/);
+    expect(applyAction(s, { type: 'END_TURN' }).error).toMatch(/Ultime/);
+  });
+});

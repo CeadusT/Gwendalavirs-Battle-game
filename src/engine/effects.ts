@@ -11,7 +11,7 @@
 
 import type { Answer, Ask, CardDef, EffectRef, GameState, PlayerIndex, Target } from './types';
 import {
-  attackOf, bounceCard, categoryOf, changeSpire, costOf, createToken, dealDamage, defOf, destroyCard, discardCard, drawCards, faceDownLegends,
+  mustPlayUltimate, ULTIMATE_FIRST, attackOf, bounceCard, categoryOf, changeSpire, costOf, createToken, dealDamage, defOf, destroyCard, discardCard, drawCards, faceDownLegends,
   gainTempMana, recordPlayed, boardUsed, hasKeyword, healHero, healthOf, heroDefOf, hooks, isAlly, log, manaAvailable, moveTo, other, payMana, setSpire, untilMyNextTurn, checkDeaths, enterBoard,
   type GameEvent,
 } from './core';
@@ -632,6 +632,7 @@ export function replayEternalReason(state: GameState, uid: string): string | nul
   const card = state.cards[uid];
   if (state.resolving || state.pending) return 'Un effet est en cours.';
   if (card.owner !== state.active) return "Ce n'est pas ton tour.";
+  if (mustPlayUltimate(state, card.owner)) return ULTIMATE_FIRST;
   if (card.exhausted) return 'Cette carte est déjà engagée.';
   if (costOf(state, uid) > manaAvailable(state, card.owner)) return `Il faut ${costOf(state, uid)} volonté.`;
   return null;
@@ -646,6 +647,7 @@ export function abilityReason(state: GameState, uid: string, index: number): str
   // Fenêtre de réponse : seul le défenseur, et seulement une capacité rapide (Gommeur…).
   if (state.pending && !(state.pending.kind === 'respond' && card.owner === state.pending.defender && ability.quick)) return 'Un effet est en cours.';
   if (card.owner !== state.active && !ability.quick) return "Ce n'est pas ton tour.";
+  if (mustPlayUltimate(state, card.owner)) return ULTIMATE_FIRST;
   if ((card.noAbilityTurn ?? 0) === state.turn) return 'Cette carte ne peut pas utiliser ses capacités ce tour-ci.';
   if ((ability.zone ?? 'board') !== card.zone) return 'La carte doit être en jeu.';
   const cost = ability.cost ?? {};

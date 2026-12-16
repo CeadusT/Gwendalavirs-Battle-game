@@ -106,6 +106,12 @@ export function manaAvailable(state: GameState, player: PlayerIndex): number {
   const temp = p.tempManaTurn === state.turn ? p.tempMana : 0;
   return p.mana.filter(uid => !state.cards[uid].exhausted).length + temp;
 }
+/** Spire 6 avec une légendaire encore face visible : jouer un Ultime est la seule action possible. */
+export const mustPlayUltimate = (state: GameState, player: PlayerIndex) => {
+  const p = state.players[player];
+  return state.phase === 'playing' && player === state.active && p.spire >= RULES.ultimateSpire && p.mana.some(u => !state.cards[u].flipped && isLegendDef(defOf(state, u)));
+};
+export const ULTIMATE_FIRST = `Spire ${RULES.ultimateSpire} : la seule action possible est de jouer un Ultime (tes légendaires brillent).`;
 export const manaTotal = (state: GameState, player: PlayerIndex) => state.players[player].mana.length;
 export const faceDownLegends = (state: GameState, player: PlayerIndex) => state.players[player].mana.filter(uid => state.cards[uid].flipped && isLegendDef(defOf(state, uid))).length;
 

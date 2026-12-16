@@ -13,7 +13,7 @@ import {
   attackOf, categoryOf, changeSpire, checkDeaths, clampSpire, costOf, dealDamage, defOf, drawCards, emit, enterBoard, hasKeyword, healHero,
   heroAttackOf, heroHasReach, isAlly, isSummoningSick, log, manaAvailable, moveTo, newCardInstance, other, payMana, resetCard, spireLockedFor, endGame,
   destroyCard, weaponsOf, createToken, recordPlayed, boardUsed,
-  hooks, heroDefOf, healthOf,
+  hooks, heroDefOf, healthOf, mustPlayUltimate, ULTIMATE_FIRST,
 } from './core';
 import { REPLAY_ETERNAL, abilityReason, answer, canReplayEternal, drive, extraPlayReason, heroPowerOf, pushEffect, putIntoPlay, quickNow, quickPlayable, replayEternalReason, scriptOf } from './effects';
 
@@ -46,9 +46,7 @@ export function cannotPlayReason(state: GameState, uid: string): string | null {
   if (categoryOf(def) !== 'drawing' && boardUsed(state, card.owner) >= RULES.boardSlots) return `Ton terrain est plein (${RULES.boardSlots} emplacements).`;
   if (permanent && def.unique && player.board.some(u => state.cards[u].defId === card.defId)) return `${def.name} est unique : un exemplaire est déjà sur le terrain.`;
   // Spire 6 : l'Ultime d'abord (les cartes de la main attendent).
-  if (card.owner === state.active && player.spire >= RULES.ultimateSpire && player.mana.some(u => !cannotUltimateReason(state, u))) {
-    return `Spire ${RULES.ultimateSpire} : joue d’abord un Ultime (tes légendaires brillent).`;
-  }
+  if (mustPlayUltimate(state, card.owner)) return ULTIMATE_FIRST;
   const cost = costOf(state, uid);
   if (cost > manaAvailable(state, card.owner)) return `Pas assez de volonté : il faut ${cost}, il t’en reste ${manaAvailable(state, card.owner)}.`;
   return extraPlayReason(state, uid);
@@ -58,6 +56,7 @@ export function cannotPlayReason(state: GameState, uid: string): string | null {
 export function cannotAttackReason(state: GameState, attacker: Attacker): string | null {
   if (state.phase !== 'playing') return 'La partie est terminée.';
   if (busy(state)) return 'Un effet est en cours : réponds d’abord à la question.';
+  if (mustPlayUltimate(state, state.active)) return ULTIMATE_FIRST;
   if (attacker === HERO_ATTACKER) {
     if (heroAttackOf(state, state.active) <= 0) return "Ton Héros n'a pas d'ATK.";
     if (state.players[state.active].heroExhausted) return 'Ton Héros est engagé.';
@@ -143,6 +142,7 @@ export function cannotHeroPowerReason(state: GameState, player: PlayerIndex): st
   if (!p.heroDefId) return "Tu n'as pas de Héros.";
   if (player !== state.active) return "Ce n'est pas ton tour.";
   if (p.heroPowerTurn === state.turn) return 'Le pouvoir du Héros a déjà été utilisé ce tour-ci.';
+  if (mustPlayUltimate(state, player)) return ULTIMATE_FIRST;
   const power = heroPowerOf(state, player);
   if (power && power.cost > manaAvailable(state, player)) return `Il faut ${power.cost} volonté.`;
   if (power?.tap && p.heroExhausted) return 'Ton Héros est déjà épuisé.';
